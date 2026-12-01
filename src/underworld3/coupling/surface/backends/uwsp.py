@@ -34,7 +34,7 @@ import underworld3 as uw
 
 from ..engines.geometry import round_datum
 from ..processes import HillslopeDiffusion, StreamPower
-from ..protocol import SurfaceModel, _allmax, _allsum
+from ..protocol import SurfaceModel, _allmax, _allsum, _require_distributed
 
 # A sub-step is this fraction of the erosion model's stability estimate (uwsp's choice).
 _SAFETY = 0.5
@@ -344,7 +344,7 @@ def _rain_values(rain, sp):
 
 
 def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_pits="routing",
-          max_substep=None, order=2, diffusion_tolerance=1.0e-10, fixed_boundary=None):
+          max_substep=None, order=2, diffusion_tolerance=1.0e-10, fixed_boundary=None, placement="distributed"):
     r"""uwsp on ``surface``, partitioned over every rank (collective).
 
     Parameters
@@ -362,6 +362,8 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
     fixed_boundary : bool, optional
         Default: True in a box (the edges), False on a sphere, where the
         base-level nodes are the sea floor and move with the tectonics.
+    placement : {"distributed"}
+        The only placement of uwsp; accepted so every backend takes it.
 
     Returns
     -------
@@ -369,6 +371,7 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
     """
     from uwsp import ErosionDepositionPrecipitation, Quagmire
 
+    _require_distributed("uwsp", placement)
     if surface.geometry not in ("box", "sphere"):
         raise TypeError(f"uwsp runs on a BoxSurface or a SphereSurface, got {type(surface).__name__}")
     if rivers is not None and not isinstance(rivers, StreamPower):

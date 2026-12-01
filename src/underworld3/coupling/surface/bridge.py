@@ -237,6 +237,7 @@ def _serve_client(connection, engine_name):
             _send(connection, reply)
         except OSError:
             break
+    # an engine named by path need not subclass SurfaceEngine, so close() is optional
     if engine is not None and hasattr(engine, "close"):
         engine.close()
 

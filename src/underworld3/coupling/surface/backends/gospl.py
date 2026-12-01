@@ -63,7 +63,7 @@ import underworld3 as uw
 
 from ..engines.geometry import box_triangulation, elevation_datum, sphere_triangulation
 from ..processes import HillslopeDiffusion, StreamPower
-from ..protocol import SurfaceModel, _allmax, _allsum
+from ..protocol import SurfaceModel, _allmax, _allsum, _require_distributed
 
 # goSPL tabulates its forcing up to the YAML end time; the coupler drives the clock, so it only bounds the run.
 _END_TIME = 1.0e20
@@ -412,7 +412,8 @@ def _check_visible(paths):
 
 
 def build(surface, rivers=None, hillslope=None, rain=1.0, workdir=None, advect="iioe2",
-          dt=1.0, fixed_boundary=None, native_advection=False, spl_limiter=None, verbose=False):
+          dt=1.0, fixed_boundary=None, native_advection=False, spl_limiter=None, verbose=False,
+          placement="distributed"):
     r"""goSPL on ``surface``, partitioned over every rank (collective).
 
     Parameters
@@ -443,11 +444,14 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, workdir=None, advect="
         initial relief.
     verbose : bool
         goSPL's own progress messages.
+    placement : {"distributed"}
+        The only placement of goSPL; accepted so every backend takes it.
 
     Returns
     -------
     GosplSurface
     """
+    _require_distributed("goSPL", placement)
     comm = uw.mpi.comm
     _check_communicator(comm)
     _check_processes(surface, rivers, hillslope, advect)

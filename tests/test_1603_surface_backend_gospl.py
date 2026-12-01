@@ -261,6 +261,8 @@ def test_build_refuses_unsupported_combinations(tmp_path):
         backend._check_processes(box, None, None, "interp")
     with pytest.raises(ValueError):
         backend._check_processes(box, None, HillslopeDiffusion(-1.0), "iioe2")
+    with pytest.raises(ValueError, match="placement"):
+        backend.build(box, placement="remote")
 
 
 @pytest.mark.level_1

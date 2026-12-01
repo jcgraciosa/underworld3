@@ -108,6 +108,8 @@ def test_build_refuses_unsupported_combinations():
         backend.build(BoxSurface(EXTENT, 0.1), rivers=StreamPower(K=1.0, receivers=0))
     with pytest.raises(TypeError, match="StreamPower"):
         backend.build(BoxSurface(EXTENT, 0.1), rivers=HillslopeDiffusion(kappa=1.0))
+    with pytest.raises(ValueError, match="placement"):
+        backend.build(BoxSurface(EXTENT, 0.1), placement="root")
     with pytest.raises(TypeError):
         backend.build(BoxSurface(EXTENT, 0.1), unknown_option=1)
     with pytest.raises(ValueError, match="fill_pits"):

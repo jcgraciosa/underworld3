@@ -153,5 +153,6 @@ class RootSurface(SurfaceModel):
 
     def close(self):
         """Stop a remote engine (no effect on a local one)."""
+        # an engine named by path need not subclass SurfaceEngine, so close() is optional
         if self.engine and hasattr(self.engine, "close"):
             self.engine.close()

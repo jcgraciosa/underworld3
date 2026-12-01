@@ -167,9 +167,7 @@ def _closing(surface_model):
     try:
         yield surface_model
     finally:
-        # only the backends holding a server process or PETSc objects have close()
-        if hasattr(surface_model, "close"):
-            surface_model.close()
+        surface_model.close()
 
 
 def _p1_interpolant(coords, cells, values, points):

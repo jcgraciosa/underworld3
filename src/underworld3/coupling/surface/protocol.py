@@ -37,6 +37,11 @@ def _allmax(value):
     return uw.mpi.comm.allreduce(value, op=MPI.MAX)
 
 
+def _require_distributed(code, placement):
+    if placement != "distributed":
+        raise ValueError(f"{code} is partitioned over the ranks: its placement is 'distributed', not {placement!r}")
+
+
 class SurfaceModel(abc.ABC):
     r"""A surface-process model coupled to an underworld3 tectonic mesh.
 
@@ -109,6 +114,9 @@ class SurfaceModel(abc.ABC):
     def _advect(self, v_h, dt):
         """Native advection, for backends with ``advects = True``."""
         raise NotImplementedError(f"{type(self).__name__} does not advect its own topography")
+
+    def close(self):
+        """Release the backend's processes and PETSc objects (collective); nothing to release by default."""
 
     def node_positions(self):
         r"""Owned nodes as points of the tectonic model: :math:`(x, y, h)`, or :math:`(R + h)\hat{\mathbf r}`."""
