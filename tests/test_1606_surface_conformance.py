@@ -58,7 +58,7 @@ CASES = {
 }
 
 # Relative to the relief: round-off for a code on rank 0, the solver tolerance for a partitioned code
-# (uwsp: as test_1302; goSPL stops its PETSc solves at rtol 1e-6).
+# (uwsp: as test_1602; goSPL stops its PETSc solves at rtol 1e-6).
 RANK_TOLERANCE = {"uwsp": 1.0e-10, "fastscape": 1.0e-12, "fastscape_remote": 1.0e-12,
                   "gospl": 1.0e-5,
                   "landlab": 1.0e-12, "landlab_remote": 1.0e-12}

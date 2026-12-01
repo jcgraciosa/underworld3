@@ -1,4 +1,4 @@
-r"""Backend-independent references for the surface-process tests (test_1302 to test_1306).
+r"""Backend-independent references for the surface-process tests (test_1602 to test_1606).
 
 Everything here is NumPy on the whole surface, so a test can recompute what a
 backend should have done without using the backend's own flow routing.

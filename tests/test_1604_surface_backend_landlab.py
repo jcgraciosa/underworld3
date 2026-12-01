@@ -17,7 +17,7 @@ D8 steepest descent and accumulate the discharge over Landlab's cell areas:
   al. (2019), on the surface before the step.
 
 Backend level: refusals, the budget through ``erode``, and the bridge. The
-conformance suite (test_1306) runs the same backend on 1 and 2 ranks.
+conformance suite (test_1606) runs the same backend on 1 and 2 ranks.
 """
 
 import numpy as np
