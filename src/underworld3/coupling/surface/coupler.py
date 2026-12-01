@@ -75,7 +75,9 @@ def _model_values(values):
 
 def _mesh_coords(mesh):
     """The mesh's node coordinates in model units, a copy."""
-    return np.array(_model_values(mesh.X.coords), copy=True)
+    # the DM's own model coordinates: through mesh.X.coords (metres) they come back off by an ulp,
+    # which ALE would write into the mesh and the field transfer amplify (test_1600, reference quantities)
+    return np.array(mesh._coords, copy=True)
 
 
 def _level(points, geometry):

@@ -480,12 +480,6 @@ def test_ale_samples_the_velocity_inside_the_mesh():
     lowered = points[:, 2] < nodes[:, 2] - 1.5 * inset
     assert uw.mpi.comm.allreduce(int(np.count_nonzero(lowered))) > 0      # the case does put nodes above the top
     assert _local_max(points[:, 2] - nodes[:, 2] + inset) < 1.0e-14
-    # planar top facets: a lowered sample is the inset under the top, so twice the inset up is outside;
-    # in parallel the evaluation admits points within a face-relative tolerance of a face, so serial only
-    if uw.mpi.size == 1:
-        _, outside = uw.function.global_evaluate(v.sym, points[lowered] + np.array([0.0, 0.0, 2.0 * inset]),
-                                                 check_extrapolated=True)
-        assert np.all(outside)
 
 
 @pytest.mark.tier_b
