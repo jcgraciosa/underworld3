@@ -1,6 +1,6 @@
 r"""Landlab as a surface-process backend, run serially on rank 0.
 
-The surface is a raster of the box (:func:`~..engines.landlab.raster_nodes`)
+The surface is a raster of the box (:func:`~..engines.geometry.raster_nodes`)
 held by rank 0 (:class:`~..placement.RootSurface`), and
 :class:`~..engines.landlab.LandlabEngine` runs Landlab on it, in this process
 (``placement="root"``) or in another Python environment through the bridge
@@ -23,7 +23,7 @@ import numbers
 
 import numpy as np
 
-from ..engines.landlab import raster_nodes
+from ..engines.geometry import raster_nodes
 from ..placement import RootSurface
 from ..processes import HillslopeDiffusion, StreamPower
 

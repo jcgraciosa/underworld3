@@ -33,7 +33,7 @@ import pytest
 import underworld3 as uw
 from underworld3.coupling.surface import BoxSurface, HillslopeDiffusion, SphereSurface, StreamPower
 from underworld3.coupling.surface.backends import gospl as backend
-from underworld3.coupling.surface.engines.base import box_triangulation, elevation_datum, triangle_areas
+from underworld3.coupling.surface.engines.geometry import box_triangulation, elevation_datum, triangle_areas
 
 pytestmark = [pytest.mark.level_2, pytest.mark.tier_c]
 

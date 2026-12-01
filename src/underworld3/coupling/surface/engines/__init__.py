@@ -3,7 +3,8 @@
 import importlib
 import importlib.util
 
-from .base import SurfaceEngine, box_triangulation, lumped_area
+from .base import SurfaceEngine
+from .geometry import box_triangulation, lumped_area
 
 #: name -> (module in this package, class)
 ENGINES = {

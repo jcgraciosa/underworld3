@@ -28,7 +28,7 @@ from _surface_reference import (accumulated_discharge, dome, raster_d8_edges, st
 import underworld3 as uw
 from underworld3.coupling.surface import BoxSurface, HillslopeDiffusion, SphereSurface, StreamPower
 from underworld3.coupling.surface.backends import landlab as backend
-from underworld3.coupling.surface.engines.landlab import raster_cells, raster_nodes
+from underworld3.coupling.surface.engines.geometry import raster_cells, raster_nodes
 
 _ok, _reason = backend.available()
 if not _ok:

@@ -14,7 +14,8 @@ that of :class:`~underworld3.coupling.surface.processes.StreamPower` with ``G = 
 
 import numpy as np
 
-from .base import SurfaceEngine, triangle_areas
+from .base import SurfaceEngine
+from .geometry import triangle_areas
 
 # fastscapelib's Newton tolerance (n != 1) is absolute, in elevation units: it is set to
 # this fraction of the relief, so that a non-dimensional model converges as one in metres.

@@ -25,14 +25,14 @@ The processes map onto goSPL's input as follows.
   ``hillslopeKm`` = ``kappa``.
 * the rain: ``climate: uniform``, or a map for a function of the nodes.
 
-A box is the hex lattice of :func:`~..engines.base.box_triangulation`, with
+A box is the hex lattice of :func:`~..engines.geometry.box_triangulation`, with
 fixed base-level edges (``bc: 'ffff'``) or walls (``'wwww'``,
 ``base_level="none"``). It has no obtuse triangle, so goSPL's Voronoi areas
 tile the box, as the budgets need. A sphere is the convex hull of a Fibonacci
 lattice, with ``sea_level`` as goSPL's sea level.
 
 goSPL holds :math:`h - \text{datum}`, the datum being the
-:func:`~..engines.base.elevation_datum` of the base level when the surface is
+:func:`~..engines.geometry.elevation_datum` of the base level when the surface is
 built, so goSPL's absolute sentinels and tolerances act alike at any height
 (:math:`z \approx 2.9\times 10^6` erodes as :math:`z \approx 0`). The coupler
 only sees the absolute elevation.
@@ -61,7 +61,7 @@ import numpy as np
 
 import underworld3 as uw
 
-from ..engines.base import box_triangulation, elevation_datum
+from ..engines.geometry import box_triangulation, elevation_datum, sphere_triangulation
 from ..processes import HillslopeDiffusion, StreamPower
 from ..protocol import SurfaceModel, _allmax, _allsum
 
@@ -230,36 +230,6 @@ class GosplSurface(SurfaceModel):
                 shutil.rmtree(self.workdir, ignore_errors=True)
 
 
-def sphere_triangulation(radius, resolution):
-    r"""The convex hull of a Fibonacci lattice on a sphere, triangles wound outward.
-
-    Parameters
-    ----------
-    radius : float
-    resolution : float
-        Target node spacing (arc length).
-
-    Returns
-    -------
-    points : ndarray, shape (n, 3)
-    cells : ndarray of int, shape (k, 3)
-    """
-    from scipy.spatial import ConvexHull
-
-    # a triangular lattice of spacing a holds one node per (sqrt(3)/2) a^2
-    n = max(12, int(round(4.0 * np.pi * radius**2 / (0.5 * np.sqrt(3.0) * resolution**2))))
-    i = np.arange(n) + 0.5
-    z = 1.0 - 2.0 * i / n
-    rho = np.sqrt(1.0 - z**2)
-    phi = np.pi * (1.0 + np.sqrt(5.0)) * i
-    points = radius * np.column_stack((rho * np.cos(phi), rho * np.sin(phi), z))
-    cells = ConvexHull(points).simplices.astype(np.int64)
-    a, b, c = (points[cells[:, k]] for k in range(3))
-    inward = np.einsum("ij,ij->i", np.cross(b - a, c - a), a + b + c) < 0.0
-    cells[inward] = cells[inward][:, ::-1]
-    return points, cells
-
-
 def _yaml_float(value):
     """A float that YAML 1.1 and 1.2 both read as a float (a dot and a signed exponent)."""
     text = repr(float(value))
@@ -317,7 +287,7 @@ def write_inputs(surface, workdir, rivers=None, hillslope=None, rain=1.0, advect
     datum : float
         The elevation goSPL's zero stands for: the mesh holds
         :math:`h - \text{datum}`, with the datum the
-        :func:`~..engines.base.elevation_datum` of the base-level nodes
+        :func:`~..engines.geometry.elevation_datum` of the base-level nodes
         (the edges of a box, the sea floor of a sphere).
     """
     workdir = Path(workdir).resolve()

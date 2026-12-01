@@ -18,6 +18,10 @@ A box is an :func:`underworld3.meshing.UnstructuredSimplexBox` whose edges are
 the outflow boundary (uwsp's ``All_Boundaries`` convention); a sphere is an
 :func:`underworld3.meshing.SphericalManifold` with the sea level as Quagmire's
 ``base_level``.
+
+Quagmire holds :math:`h - \text{datum}`, with the :func:`~..engines.geometry.elevation_datum`
+of the base level: the diffusion solve's tolerance is relative to the topography, so
+its error would otherwise grow with the height of the surface.
 """
 
 import importlib.util
@@ -28,6 +32,7 @@ import sympy
 
 import underworld3 as uw
 
+from ..engines.geometry import round_datum
 from ..processes import HillslopeDiffusion, StreamPower
 from ..protocol import SurfaceModel, _allmax, _allsum
 
@@ -93,13 +98,15 @@ class UwspSurface(SurfaceModel):
         depends on the number of ranks only through round-off.
     order : {1, 2}
         Departure points of the semi-Lagrangian advection (``departure_order``).
+    datum : float
+        The elevation ``sp.topography``'s zero stands for (see the module notes).
     """
 
     placement = "distributed"
 
     def __init__(self, sp, erosion=None, kappa=0.0, geometry="box", radius=None,
                  fixed_boundary=True, fill_pits="routing", max_substep=None,
-                 diffusion_tolerance=1.0e-10, order=2):
+                 diffusion_tolerance=1.0e-10, order=2, datum=0.0):
         if geometry not in ("box", "sphere"):
             raise ValueError(f"geometry must be 'box' or 'sphere', got {geometry!r}")
         if geometry == "sphere" and radius is None:
@@ -122,6 +129,7 @@ class UwspSurface(SurfaceModel):
         self.fill_pits = fill_pits or False
         self.max_substep = max_substep
         self.departure_order = order
+        self.datum = float(datum)
 
         self.hillslope = None
         self._h_base = None
@@ -141,10 +149,10 @@ class UwspSurface(SurfaceModel):
         return self.sp.coords[self.sp._owned]
 
     def elevation(self):
-        return self._owned_values(self.sp.topography)
+        return self._height() + self.datum
 
     def _store_elevation(self, h):
-        self._write_graph(self.to_triangulation(h))
+        self._write_graph(self.to_triangulation(h - self.datum))
 
     def node_area(self):
         return self.sp.area[self.sp._owned]
@@ -208,12 +216,16 @@ class UwspSurface(SurfaceModel):
     def _owned_values(self, variable):
         return np.asarray(variable.array[:, 0, 0])[self.sp._var_index]
 
+    def _height(self):
+        r""":math:`h - \text{datum}` at the owned nodes: volume changes from it lose no digits to the datum."""
+        return self._owned_values(self.sp.topography)
+
     def _local_volume(self):
-        return float(np.sum(self.elevation() * self.node_area()))
+        return float(np.sum(self._height() * self.node_area()))
 
     def _relief(self):
         """Elevation range over the whole surface (collective)."""
-        h = self.elevation()
+        h = self._height()
         top = _allmax(float(h.max()) if h.size else -np.inf)
         bottom = -_allmax(float(-h.min()) if h.size else -np.inf)
         return top - bottom
@@ -261,11 +273,11 @@ class UwspSurface(SurfaceModel):
 
     def _fill_surface(self, h0, fixed):
         """Fill the topography's closed depressions, but not the base level; returns the volume added (collective)."""
-        h_before = self.elevation()
+        h_before = self._height()
         self._fill_pits()
         # the swamp fill can raise base-level nodes, which must keep their elevation
         self._restore_base_level(h0, fixed)
-        return _allsum(float(np.sum((self.elevation() - h_before) * self.node_area())))
+        return _allsum(float(np.sum((self._height() - h_before) * self.node_area())))
 
     def _restore_base_level(self, h0, fixed):
         """Put the ``fixed`` graph nodes back at ``h0`` if anything moved them (collective)."""
@@ -305,6 +317,19 @@ def _surface_mesh(surface, cell_size):
         return uw.meshing.UnstructuredSimplexBox(minCoords=(x0, y0), maxCoords=(x1, y1),
                                                  cellSize=cell_size, regular=False)
     return uw.meshing.SphericalManifold(radius=surface.radius, cellSize=cell_size)
+
+
+def _datum(sp, elevation, base_level):
+    """:func:`~..engines.geometry.elevation_datum`, reduced over the ranks (collective)."""
+    h = sp._graph_values(elevation)[sp._owned]
+    base = ~sp._boundary_mask[sp._owned]
+    if base_level is not None:
+        base |= h <= base_level
+    if _allsum(int(base.sum())) == 0:
+        base = np.ones(h.size, dtype=bool)
+    mean = _allsum(float(h[base].sum())) / _allsum(int(base.sum()))
+    relief = _allmax(float(h.max()) if h.size else -np.inf) + _allmax(float(-h.min()) if h.size else -np.inf)
+    return round_datum(mean, relief)
 
 
 def _rain_values(rain, sp):
@@ -377,8 +402,11 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
 
     mesh = _surface_mesh(surface, surface.resolution if cell_size is None else cell_size)
     sp = Quagmire(mesh, downhill_neighbours=rivers.receivers if rivers is not None else 1,
-                  outflow_boundaries=outflow, base_level=base_level)
-    sp.set_topography(surface.initial_elevation(np.asarray(sp.topography.coords_nd)))
+                  outflow_boundaries=outflow)
+    elevation = surface.initial_elevation(np.asarray(sp.topography.coords_nd))
+    datum = _datum(sp, elevation, base_level)
+    sp.base_level = None if base_level is None else base_level - datum
+    sp.set_topography(elevation - datum)
 
     erosion = None
     if rivers is not None:
@@ -388,4 +416,4 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
     return UwspSurface(sp, erosion, kappa=hillslope.kappa if hillslope is not None else 0.0,
                        geometry=surface.geometry, radius=surface.radius,
                        fixed_boundary=fixed_boundary, fill_pits=fill_pits, max_substep=max_substep,
-                       diffusion_tolerance=diffusion_tolerance, order=order)
+                       diffusion_tolerance=diffusion_tolerance, order=order, datum=datum)

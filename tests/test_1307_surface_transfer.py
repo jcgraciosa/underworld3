@@ -30,6 +30,7 @@ import numpy as np
 import pytest
 
 import underworld3 as uw
+from underworld3.coupling.surface.engines.geometry import fibonacci_sphere
 from underworld3.coupling.surface.transfer import SurfaceInterpolator, SurfaceLocator
 
 pytestmark = [pytest.mark.tier_c]
@@ -76,16 +77,6 @@ def diagonal_bands(points, cells):
     centre = points[cells].mean(axis=1)
     s = centre[:, 0] - 0.6 * centre[:, 1]
     return np.minimum((BANDS * (s - s.min()) / np.ptp(s)).astype(int), BANDS - 1)
-
-
-def fibonacci_sphere(n=2000):
-    from scipy.spatial import ConvexHull
-
-    k = np.arange(n) + 0.5
-    polar, azimuth = np.arccos(1.0 - 2.0 * k / n), np.pi * (1.0 + 5.0**0.5) * k
-    points = np.column_stack((np.cos(azimuth) * np.sin(polar), np.sin(azimuth) * np.sin(polar),
-                              np.cos(polar)))
-    return points, ConvexHull(points).simplices
 
 
 def sphere_patches(points, cells):
@@ -194,7 +185,7 @@ def case_setup(name):
     if name in ("square", "l_shape"):
         points, cells = grid_mesh(notch=name == "l_shape")
         return points, cells, diagonal_bands(points, cells), "box", linear(points), outside_queries()
-    points, cells = fibonacci_sphere()
+    points, cells = fibonacci_sphere(2000)
     nodal = np.random.default_rng(4).uniform(-1.0, 1.0, len(points))
     if name == "sphere":
         patch = sphere_patches(points, cells)

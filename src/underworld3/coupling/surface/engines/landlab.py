@@ -30,40 +30,10 @@ and the rates, are good to about :math:`10^{-7}`.
 import numpy as np
 
 from .base import SurfaceEngine
+from .geometry import raster_cells, raster_nodes
 
 # ErosionDeposition's dt_min is an absolute time (0.001): unscaled, it overshoots any shorter step
 _MIN_SUBSTEP_FRACTION = 1.0e-4
-
-
-def raster_nodes(extent, resolution):
-    """The nodes Landlab runs on, in Landlab's order (rows of constant :math:`y`, from the lower left).
-
-    Parameters
-    ----------
-    extent : (x0, x1, y0, y1)
-    resolution : float
-        Target node spacing; each direction is divided at the spacing nearest it.
-
-    Returns
-    -------
-    points : ndarray, shape (rows * columns, 2)
-    shape : (rows, columns)
-    """
-    x0, x1, y0, y1 = (float(value) for value in extent)
-    # three nodes each way leave at least one core node inside the base level
-    columns = max(3, int(round((x1 - x0) / resolution)) + 1)
-    rows = max(3, int(round((y1 - y0) / resolution)) + 1)
-    x, y = np.meshgrid(np.linspace(x0, x1, columns), np.linspace(y0, y1, rows))
-    return np.column_stack((x.ravel(), y.ravel())), (rows, columns)
-
-
-def raster_cells(shape):
-    """Each cell of the raster split into two triangles along the diagonal from its lower-left node."""
-    rows, columns = shape
-    lower_left = (np.arange(rows - 1)[:, None] * columns + np.arange(columns - 1)[None, :]).ravel()
-    lower_right, upper_right, upper_left = lower_left + 1, lower_left + columns + 1, lower_left + columns
-    return np.vstack((np.column_stack((lower_left, lower_right, upper_right)),
-                      np.column_stack((lower_left, upper_right, upper_left)))).astype(np.int64)
 
 
 class LandlabEngine(SurfaceEngine):
@@ -73,9 +43,9 @@ class LandlabEngine(SurfaceEngine):
     ----------
     extent : (x0, x1, y0, y1)
     resolution : float
-        Target node spacing, see :func:`raster_nodes`.
+        Target node spacing, see :func:`~.geometry.raster_nodes`.
     elevation : float or ndarray, shape (n,)
-        Initial elevation at the nodes of :func:`raster_nodes`.
+        Initial elevation at the nodes of :func:`~.geometry.raster_nodes`.
     rivers : StreamPower or dict, optional
         ``K, m, n, d, G, receivers``; ``receivers`` must be 1 (D8 routes to one neighbour).
     hillslope : HillslopeDiffusion or dict, optional

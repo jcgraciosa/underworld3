@@ -21,7 +21,8 @@ collective and hold on any number of ranks.
 5. steady state: under uniform uplift detachment-limited rivers reach
    :math:`S = (U/K)^{1/n} A^{-m/n}` (the errors are printed per backend and
    asserted loosely);
-6. rank invariance: the same coupled intervals on 1 and 2 ranks give the same surface.
+6. rank invariance: the same coupled intervals on 1 and 2 ranks give the same surface;
+7. datum: the same problem shifted to z = 2.9e6 (a whole-mantle model in metres) erodes alike.
 
 This file is also the worker of 6: ``python -m mpi4py <this file> <case> <out.npz>``.
 """
@@ -294,6 +295,26 @@ def test_detachment_limited_budget_balances(case):
     assert abs(budget["volume_change"] / law + 1.0) <= LAW_TOLERANCE[case], \
         f"{case}: the surface did not lose what the stream-power law erodes"
     assert abs(unexplained) <= 1.0e-10 * law, f"{case}: the budget leaves {unexplained:.3e} unexplained"
+
+
+@pytest.mark.parametrize("case", _cases())
+def test_erosion_is_independent_of_the_elevation_datum(case):
+    """The same surface at z = 0, 9e5, 2.9e6 and -2e5 erodes alike, to the round-off of the offset."""
+    changes = {}
+    for offset in (0.0, 9.0e5, 2.9e6, -2.0e5):
+        surface = BoxSurface(EXTENT, RESOLUTION, elevation=lambda p, z=offset: z + _sloping_bump(p))
+        with _closing(_build(case, surface, rivers=StreamPower(K=2.0),
+                             hillslope=HillslopeDiffusion(1.0e-2))) as surface_model:
+            dh = surface_model.erode(0.05)
+            coords = np.concatenate(uw.mpi.comm.allgather(surface_model.node_coordinates()))
+            order = np.lexsort(coords.T[::-1])
+            changes[offset] = np.concatenate(uw.mpi.comm.allgather(dh))[order]
+    reference = changes[0.0]
+    assert np.abs(reference).max() > 1.0e-3, f"{case}: nothing eroded"
+    for offset, dh in changes.items():
+        error = np.abs(dh - reference).max()
+        uw.pprint(f"{case}: offset {offset:.1e} changes dh by {error:.2e}")
+        assert error <= 64.0 * np.finfo(float).eps * (abs(offset) + 1.0), f"{case}: offset {offset}, {error:.3e}"
 
 
 @pytest.mark.parametrize("case", _cases())

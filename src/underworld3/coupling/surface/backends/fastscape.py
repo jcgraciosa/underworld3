@@ -1,7 +1,7 @@
 r"""fastscapelib as a surface-process backend, run serially on rank 0.
 
 The surface is a Delaunay triangulation of a jittered grid
-(:func:`~..engines.base.box_triangulation`) held by rank 0
+(:func:`~..engines.geometry.box_triangulation`) held by rank 0
 (:class:`~..placement.RootSurface`), and
 :class:`~..engines.fastscape.FastscapeEngine` runs fastscapelib on it, in this
 process (``placement="root"``) or in another Python environment through the
@@ -23,7 +23,7 @@ import numbers
 
 import numpy as np
 
-from ..engines.base import box_triangulation
+from ..engines.geometry import box_triangulation
 from ..engines.fastscape import _check_routing
 from ..placement import RootSurface
 from ..processes import HillslopeDiffusion, StreamPower
@@ -88,7 +88,7 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, max_substep=None, jitt
     max_substep : float, optional
         Largest internal step of the engine (accuracy, not stability: the eroder is implicit).
     jitter, seed
-        Of the triangulation, see :func:`~..engines.base.box_triangulation`;
+        Of the triangulation, see :func:`~..engines.geometry.box_triangulation`;
         the same seed gives the same mesh.
     placement : {"root", "remote"}
         Run fastscapelib in this process on rank 0, or in a server process

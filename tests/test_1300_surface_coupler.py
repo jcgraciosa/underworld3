@@ -34,6 +34,7 @@ import underworld3 as uw
 from underworld3.coupling.surface import (ALE, BoxSurface, FreeSurface, LevelSet, RootSurface,
                                           StickyAir, SurfaceCoupler, SurfaceProcess)
 from underworld3.coupling.surface.engines import SurfaceEngine, box_triangulation
+from underworld3.coupling.surface.engines.geometry import fibonacci_sphere
 from underworld3.utilities.unit_aware_array import UnitAwareArray
 
 pytestmark = pytest.mark.level_2
@@ -155,17 +156,8 @@ class _SphereEngine(SurfaceEngine):
     """No processes, on the convex hull of a Fibonacci lattice of the unit sphere."""
 
     def __init__(self, n):
-        from scipy.spatial import ConvexHull
-
-        k = np.arange(n) + 0.5
-        polar, azimuth = np.arccos(1.0 - 2.0 * k / n), np.pi * (1.0 + 5.0**0.5) * k
-        points = np.column_stack((np.cos(azimuth) * np.sin(polar), np.sin(azimuth) * np.sin(polar),
-                                  np.cos(polar)))
-        cells = ConvexHull(points).simplices
+        points, cells = fibonacci_sphere(n)
         super().__init__(points, cells, np.zeros(n, dtype=bool), cap(points))
-        p = points[cells]
-        share = np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1) / 6.0
-        self.node_area = sum(np.bincount(cells[:, j], weights=share, minlength=n) for j in range(3))
 
     def run(self, dt):
         return {"eroded": 0.0, "deposited": 0.0}
