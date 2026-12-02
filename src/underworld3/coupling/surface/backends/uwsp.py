@@ -2,8 +2,9 @@ r"""uwsp (Quagmire flow routing on underworld3) as a surface-process backend.
 
 uwsp runs on an underworld3 surface mesh, partitioned by underworld3 over the
 ranks of the tectonic model ("distributed" placement): each rank routes water
-and sediment over its part of the surface, and Quagmire's one-cell-overlap node
-graph supplies the ghost nodes of the transfer layout.
+and sediment over its part of the surface. The nodes, their areas and the
+transfer layout are the surface mesh's own (:class:`~..protocol.MeshSurface`),
+so only uwsp's public API is used.
 
 The processes map onto uwsp as follows.
 
@@ -34,7 +35,7 @@ import underworld3 as uw
 
 from ..engines.geometry import round_datum
 from ..processes import HillslopeDiffusion, StreamPower
-from ..protocol import SurfaceModel, _allmax, _allsum, _require_distributed
+from ..protocol import MeshSurface, _allmax, _allsum, _require_distributed
 
 # A sub-step is this fraction of the erosion model's stability estimate (uwsp's choice).
 _SAFETY = 0.5
@@ -54,12 +55,8 @@ def available():
     return True, f"uwsp from {spec.origin}"
 
 
-class UwspSurface(SurfaceModel):
-    r"""A :class:`uwsp.Quagmire` surface as a :class:`SurfaceModel`.
-
-    Owned nodes are the vertices this rank owns on the surface mesh; the
-    transfer layout is Quagmire's node graph, owned nodes plus one layer of
-    ghosts.
+class UwspSurface(MeshSurface):
+    r"""A :class:`uwsp.Quagmire` surface: a :class:`MeshSurface` on its ``topography``.
 
     Parameters
     ----------
@@ -100,13 +97,15 @@ class UwspSurface(SurfaceModel):
         Departure points of the semi-Lagrangian advection (``departure_order``).
     datum : float
         The elevation ``sp.topography``'s zero stands for (see the module notes).
+    outflow : sequence of str, optional
+        The boundaries through which water leaves, as given to ``sp``
+        (``outflow_boundaries``); default as Quagmire's: the ``Outflow``
+        boundary of a mesh built from points, otherwise every external boundary.
     """
-
-    placement = "distributed"
 
     def __init__(self, sp, erosion=None, kappa=0.0, geometry="box", radius=None,
                  fixed_boundary=True, fill_pits="routing", max_substep=None,
-                 diffusion_tolerance=1.0e-10, order=2, datum=0.0):
+                 diffusion_tolerance=1.0e-10, order=2, datum=0.0, outflow=None):
         if geometry not in ("box", "sphere"):
             raise ValueError(f"geometry must be 'box' or 'sphere', got {geometry!r}")
         if geometry == "sphere" and radius is None:
@@ -121,6 +120,8 @@ class UwspSurface(SurfaceModel):
         if not (np.isscalar(uplift) and uplift == 0.0):
             raise ValueError("the erosion model's uplift must be 0: move() applies the uplift")
 
+        outflow = _outflow_labels(sp.mesh, outflow)
+        super().__init__(sp.topography, datum=datum, base_level=outflow)
         self.sp = sp
         self.erosion = erosion
         self.geometry = geometry
@@ -129,7 +130,6 @@ class UwspSurface(SurfaceModel):
         self.fill_pits = fill_pits or False
         self.max_substep = max_substep
         self.departure_order = order
-        self.datum = float(datum)
 
         self.hillslope = None
         self._h_base = None
@@ -139,34 +139,17 @@ class UwspSurface(SurfaceModel):
             self.hillslope.constitutive_model = uw.constitutive_models.DiffusionModel
             self.hillslope.constitutive_model.Parameters.diffusivity = sympy.nsimplify(kappa, rational=True)
             self.hillslope.tolerance = diffusion_tolerance
-            labels = self._outflow_labels() if self.fixed_boundary else []
-            if labels:
+            if self.fixed_boundary and outflow:
                 self._h_base = uw.discretisation.MeshVariable("h_base", sp.mesh, 1, degree=1)
-                for label in labels:
+                for label in outflow:
                     self.hillslope.add_dirichlet_bc([self._h_base.sym[0]], label)
 
-    def node_coordinates(self):
-        return self.sp.coords[self.sp._owned]
-
-    def elevation(self):
-        return self._height() + self.datum
-
-    def _store_elevation(self, h):
-        self._write_graph(self.to_triangulation(h - self.datum))
-
-    def node_area(self):
-        return self.sp.area[self.sp._owned]
-
     def fixed_nodes(self):
-        return ~self.sp.bmask[self.sp._owned]
+        return self._local_fixed()[self.topology.owned]
 
-    def triangulation(self):
-        return self.sp.coords, self.sp._cells
-
-    def to_triangulation(self, values):
-        graph = np.zeros(self.sp.npoints)
-        graph[self.sp._owned] = values
-        return self.sp._sync(graph)
+    def _local_fixed(self):
+        """Quagmire's base-level nodes, ghosts included: the outflow boundary and, with a base level, the sea."""
+        return np.asarray(self.sp.mask.array[:, 0, 0]) < 0.5
 
     def _run_processes(self, dt):
         r"""Sub-steps of stream power, then hillslope creep, over ``dt``.
@@ -180,11 +163,11 @@ class UwspSurface(SurfaceModel):
                   "filled": 0.0, "accounting": "gross"}
         if self.erosion is None and self.hillslope is None:
             return budget
-        h0 = sp._graph_values(sp.topography)
+        h0 = self._local_height()
         self._min_rate = _RATE_FLOOR * self._relief() / dt
-        fixed = ~sp.bmask if self.fixed_boundary else np.zeros(sp.npoints, dtype=bool)
+        fixed = self._local_fixed() if self.fixed_boundary else np.zeros(h0.size, dtype=bool)
         if self._h_base is not None:
-            sp._write_variable(self._h_base, h0)
+            self._h_base.array[:, 0, 0] = h0
         filling = self.erosion is not None and self.fill_pits == "surface"
         if filling:
             budget["filled"] += self._fill_surface(h0, fixed)
@@ -214,11 +197,7 @@ class UwspSurface(SurfaceModel):
         return budget
 
     def _owned_values(self, variable):
-        return np.asarray(variable.array[:, 0, 0])[self.sp._var_index]
-
-    def _height(self):
-        r""":math:`h - \text{datum}` at the owned nodes: volume changes from it lose no digits to the datum."""
-        return self._owned_values(self.sp.topography)
+        return np.asarray(variable.array[:, 0, 0])[self.topology.owned]
 
     def _local_volume(self):
         return float(np.sum(self._height() * self.node_area()))
@@ -230,25 +209,13 @@ class UwspSurface(SurfaceModel):
         bottom = -_allmax(float(-h.min()) if h.size else -np.inf)
         return top - bottom
 
-    def _write_graph(self, h_graph, rebuild=True):
-        """Write graph-local elevations; ``rebuild`` refreshes the flow routing (collective)."""
-        sp = self.sp
+    def _write_height(self, values, rebuild=True):
+        """:meth:`MeshSurface._write_height`; ``rebuild`` also refreshes the flow routing (collective)."""
         if rebuild:
-            with sp.deform_topography():
-                sp._write_variable(sp.topography, h_graph)
+            with self.sp.deform_topography():
+                super()._write_height(values)
         else:
-            sp._write_variable(sp.topography, h_graph)
-
-    def _outflow_labels(self):
-        """Mesh boundaries through which water leaves (the Dirichlet labels of the hillslope)."""
-        sp = self.sp
-        if sp._outflow_boundaries is not None:
-            return list(sp._outflow_boundaries)
-        if "Outflow" in [b.name for b in sp.mesh.boundaries]:
-            return ["Outflow"]
-        if _allsum(int((~sp._boundary_mask[sp._owned]).sum())) > 0:
-            return ["All_Boundaries"]
-        return []
+            super()._write_height(values)
 
     def _stable_step(self):
         limit = np.inf
@@ -280,23 +247,22 @@ class UwspSurface(SurfaceModel):
         return _allsum(float(np.sum((self._height() - h_before) * self.node_area())))
 
     def _restore_base_level(self, h0, fixed):
-        """Put the ``fixed`` graph nodes back at ``h0`` if anything moved them (collective)."""
-        h = self.sp._graph_values(self.sp.topography)
+        """Put the ``fixed`` local nodes back at ``h0`` if anything moved them (collective)."""
+        h = self._local_height()
         if _allmax(int(np.any(h[fixed] != h0[fixed]))):
             h[fixed] = h0[fixed]
-            self._write_graph(h, rebuild=self.erosion is not None)
+            self._write_height(h, rebuild=self.erosion is not None)
 
     def _erode_substep(self, remaining):
         """One mid-point step of stream power, at most ``remaining`` long.
 
         Returns the step and this rank's ``(eroded, deposited)`` volumes.
         """
-        sp = self.sp
         routing = self.fill_pits == "routing"
         if routing:
-            h_true = sp._graph_values(sp.topography)
+            h_true = self._local_height()
             self._fill_pits()
-            h_filled = sp._graph_values(sp.topography)
+            h_filled = self._local_height()
         # estimated on the surface the rivers run over: filling joins the pits' small
         # catchments into large ones, whose discharge needs a much shorter step
         step = min(remaining, self._stable_step())
@@ -306,8 +272,7 @@ class UwspSurface(SurfaceModel):
         eroded = step * float(np.sum(self._owned_values(self.erosion.erosion_rate) * area))
         deposited = step * float(np.sum(self._owned_values(self.erosion.deposition_rate) * area))
         if routing:
-            h_after = sp._graph_values(sp.topography)
-            self._write_graph(h_true + (h_after - h_filled))
+            self._write_height(h_true + (self._local_height() - h_filled))
         return step, eroded, deposited
 
 
@@ -319,10 +284,26 @@ def _surface_mesh(surface, cell_size):
     return uw.meshing.SphericalManifold(radius=surface.radius, cellSize=cell_size)
 
 
-def _datum(sp, elevation, base_level):
+def _outflow_labels(mesh, outflow):
+    """The boundaries through which water leaves, as Quagmire chooses them (collective)."""
+    if outflow is not None:
+        return list(outflow)
+    names = [b.name for b in mesh.boundaries]
+    if "Outflow" in names:
+        return ["Outflow"]
+    if "All_Boundaries" in names and _allsum(int(mesh.topology.boundary_vertices("All_Boundaries").size)) > 0:
+        return ["All_Boundaries"]
+    return []
+
+
+def _datum(mesh, elevation, outflow, base_level):
     """:func:`~..engines.geometry.elevation_datum`, reduced over the ranks (collective)."""
-    h = sp._graph_values(elevation)[sp._owned]
-    base = ~sp._boundary_mask[sp._owned]
+    topology = mesh.topology
+    h = np.asarray(elevation)[topology.owned]
+    base = np.zeros(topology.owned.size, dtype=bool)
+    if outflow:
+        base[topology.boundary_vertices(*outflow)] = True
+    base = base[topology.owned]
     if base_level is not None:
         base |= h <= base_level
     if _allsum(int(base.sum())) == 0:
@@ -406,8 +387,9 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
     mesh = _surface_mesh(surface, surface.resolution if cell_size is None else cell_size)
     sp = Quagmire(mesh, downhill_neighbours=rivers.receivers if rivers is not None else 1,
                   outflow_boundaries=outflow)
+    outflow = _outflow_labels(mesh, outflow)
     elevation = surface.initial_elevation(np.asarray(sp.topography.coords_nd))
-    datum = _datum(sp, elevation, base_level)
+    datum = _datum(mesh, elevation, outflow, base_level)
     sp.base_level = None if base_level is None else base_level - datum
     sp.set_topography(elevation - datum)
 
@@ -419,4 +401,4 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
     return UwspSurface(sp, erosion, kappa=hillslope.kappa if hillslope is not None else 0.0,
                        geometry=surface.geometry, radius=surface.radius,
                        fixed_boundary=fixed_boundary, fill_pits=fill_pits, max_substep=max_substep,
-                       diffusion_tolerance=diffusion_tolerance, order=order, datum=datum)
+                       diffusion_tolerance=diffusion_tolerance, order=order, datum=datum, outflow=outflow)

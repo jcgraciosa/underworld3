@@ -3,7 +3,8 @@ r"""Surface-process codes coupled to an underworld3 tectonic model.
 * :func:`SurfaceProcess` builds a surface model with a named backend
   (:mod:`.backends`) from a :class:`BoxSurface` or :class:`SphereSurface` and
   the processes :class:`StreamPower` and :class:`HillslopeDiffusion`;
-* :class:`SurfaceModel` is the protocol every backend presents;
+* :class:`SurfaceModel` is the protocol every backend presents, and
+  :class:`MeshSurface` its base for a code that runs on an underworld3 surface mesh;
 * :class:`SurfaceCoupler` couples it to a tectonic mesh, with the feedback
   strategies :class:`StickyAir`, :class:`LevelSet` and :class:`ALE`.
 
@@ -19,6 +20,7 @@ _EXPORTS = {
     "BoxSurface": "surfaces",
     "SphereSurface": "surfaces",
     "SurfaceModel": "protocol",
+    "MeshSurface": "protocol",
     "SurfaceLocator": "transfer",
     "SurfaceInterpolator": "transfer",
     "RootSurface": "placement",

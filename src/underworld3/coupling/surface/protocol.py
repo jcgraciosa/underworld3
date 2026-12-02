@@ -259,3 +259,104 @@ class SurfaceModel(abc.ABC):
         h = np.concatenate(uw.mpi.comm.allgather(h))
         order = np.lexsort(np.round(coords, 9).T[::-1])
         return coords[order], h[order]
+
+
+class MeshSurface(SurfaceModel):
+    r"""A surface model whose topography is a P1 variable on an underworld3 surface mesh.
+
+    The surface mesh is partitioned over the ranks ("distributed" placement).
+    The nodes are the vertices of ``mesh.topology``: owned nodes are those this
+    rank owns, and the transfer layout is every vertex of this rank's part of
+    the mesh, ghosts included, which are also the rows of the variable's
+    ``array``. Subclasses provide the processes (:meth:`_run_processes`).
+
+    Parameters
+    ----------
+    height : underworld3.discretisation.MeshVariable
+        A degree-1 continuous scalar holding :math:`h - \text{datum}`.
+    datum : float
+        The elevation ``height``'s zero stands for.
+    base_level : sequence of str
+        Boundaries of the surface mesh whose nodes are base level
+        (:meth:`fixed_nodes`).
+    """
+
+    placement = "distributed"
+
+    def __init__(self, height, datum=0.0, base_level=()):
+        if height.degree != 1 or height.num_components != 1 or not height.continuous:
+            raise ValueError(f"the height must be a degree-1 continuous scalar, got {height.name!r}")
+        self.height = height
+        self.mesh = height.mesh
+        self.datum = float(datum)
+        self.base_level_boundaries = tuple(base_level)
+        self._ghost_vectors = None
+        # the first read of the area is collective: do it here, where every rank is
+        self.topology.lumped_area
+
+    @property
+    def topology(self):
+        """``mesh.topology`` of the surface mesh."""
+        return self.mesh.topology
+
+    def node_coordinates(self):
+        topology = self.topology
+        return topology.coords[topology.owned]
+
+    def elevation(self):
+        return self._height() + self.datum
+
+    def _height(self):
+        r""":math:`h - \text{datum}` at the owned nodes: volume changes from it lose no digits to the datum."""
+        return np.asarray(self.height.array[:, 0, 0])[self.topology.owned]
+
+    def _local_height(self):
+        r""":math:`h - \text{datum}` at every local node, ghosts included."""
+        return np.array(self.height.array[:, 0, 0])
+
+    def _store_elevation(self, h):
+        values = self._local_height()
+        values[self.topology.owned] = h - self.datum
+        self._write_height(values)
+
+    def _write_height(self, values):
+        r"""Write :math:`h - \text{datum}` at every local node (collective); owners overwrite their ghosts."""
+        self.height.array[:, 0, 0] = values
+
+    def node_area(self):
+        topology = self.topology
+        return topology.lumped_area[topology.owned]
+
+    def fixed_nodes(self):
+        topology = self.topology
+        fixed = np.zeros(topology.owned.size, dtype=bool)
+        if self.base_level_boundaries:
+            fixed[topology.boundary_vertices(*self.base_level_boundaries)] = True
+        return fixed[topology.owned]
+
+    def triangulation(self):
+        topology = self.topology
+        cells = topology.cells
+        if cells.shape[1] == 4:
+            # a quadrilateral's closure is a cycle
+            cells = np.vstack((cells[:, [0, 1, 2]], cells[:, [0, 2, 3]]))
+        return topology.coords, cells
+
+    def to_triangulation(self, values):
+        topology = self.topology
+        if self._ghost_vectors is None or self._ghost_vectors[0] is not topology:
+            self.close()
+            self._ghost_vectors = (topology, topology.dm.createLocalVector(), topology.dm.createGlobalVector())
+        _, local, owned = self._ghost_vectors
+        full = np.zeros(topology.owned.size)
+        full[topology.owned] = values
+        local.setArray(full)
+        topology.dm.localToGlobal(local, owned, addv=False)
+        topology.dm.globalToLocal(owned, local, addv=False)
+        return local.getArray().copy()
+
+    def close(self):
+        if self._ghost_vectors is not None:
+            for vector in self._ghost_vectors[1:]:
+                vector.destroy()
+            self._ghost_vectors = None
