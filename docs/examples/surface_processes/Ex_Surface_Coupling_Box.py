@@ -151,7 +151,7 @@ r"""
 
 With sticky air the box holds the crust and a layer of weak, light air above
 it, and the materials are carried by a swarm. With ALE the box holds only the
-crust and its top is the surface.
+crust, on a tetrahedral mesh, and its top is the surface.
 
 The buoyant body is a fixed function of position, so it keeps pushing the
 dome up while the surface erodes.
@@ -159,9 +159,15 @@ dome up while the surface erodes.
 
 # %%
 # No refinement hierarchy: geometric multigrid on a 4 x 2 x 2 coarse level stalled on the
-# sticky-air viscosity jump (50 min for one solve instead of 8 s), and ALE would leave it undeformed
-mesh = uw.meshing.StructuredQuadBox(elementRes=elements, minCoords=(0.0, 0.0, 0.0),
-                                    maxCoords=(L, W, air_top if sticky_air else crust_top))
+# sticky-air viscosity jump (50 min for one solve instead of 8 s)
+if sticky_air:
+    mesh = uw.meshing.StructuredQuadBox(elementRes=elements, minCoords=(0.0, 0.0, 0.0),
+                                        maxCoords=(L, W, air_top))
+else:
+    # TODO(BUG): a second deform of a hexahedral mesh can hang on 2+ ranks: each rank decides alone
+    # whether its warped cells need DMLocatePoints, which is collective. Issue not filed yet.
+    mesh = uw.meshing.UnstructuredSimplexBox(minCoords=(0.0, 0.0, 0.0), maxCoords=(L, W, crust_top),
+                                             cellSize=W / elements[1])
 v = uw.discretisation.MeshVariable("V", mesh, mesh.dim, degree=2)
 p = uw.discretisation.MeshVariable("P", mesh, 1, degree=1)
 
