@@ -168,6 +168,17 @@ fields.
 - Caches, derived coefficients, anything you can recompute from
   primary state in the `.state` setter.
 
+## State that differs from rank to rank
+
+A disk snapshot reads `.state` on rank 0 only and gives every rank that
+copy back, which is right for state every rank holds alike. A rank's
+part of something partitioned that is not a mesh variable or a swarm (an
+external code's arrays, say) is per rank: set `_per_rank: ClassVar[bool] = True`
+on the dataclass, and every rank's copy goes to a sidecar file of its own.
+Either way, reading `.state` must not communicate: on disk it is read on
+one rank, or on each rank alone. The setter may communicate: every rank
+restores the state-bearers in the same order, sorted by key.
+
 ## Schema versioning
 
 `_schema_version` exists for a v1.1 / v1.2 feature: on-disk snapshots
