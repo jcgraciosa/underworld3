@@ -242,7 +242,8 @@ my_run.snap.h5         (~tens of KB; metadata, group structure)
 my_run.snap.bulk/      (per-mesh + per-swarm sidecars)
     {mesh}.mesh.00000.h5
     {mesh}.{var}.00000.h5     (one per mesh-variable)
-    {swarm}.swarm.h5          (one per swarm)
+    {swarm}.swarm.rankRRRRofSSSS.h5   (one per swarm and rank)
+    python_state.rankRRRRofSSSS.h5    (per-rank state-bearers, one per rank)
 ```
 
 A quick ``h5ls -v my_run.snap.h5/metadata`` shows you the run name,
