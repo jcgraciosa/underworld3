@@ -10,6 +10,15 @@ The computational mesh class that provides the spatial discretisation for finite
    :show-inheritance:
 ```
 
+## MeshTopology
+
+The vertex graph of a mesh (`mesh.topology`): its cells, edges and boundary vertices, and the lumped area and nodal gradient on it.
+
+```{eval-rst}
+.. autoclass:: underworld3.discretisation.MeshTopology
+   :members:
+```
+
 ## MeshVariable
 
 The primary class for field data on meshes.

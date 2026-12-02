@@ -2911,10 +2911,28 @@ class Mesh(Stateful, uw_object):
                 f"face stratum. There is no surface to extract."
             )
 
-        # Stage 1: cd-1 DM (with the phantom upward-DAG stratum).
-        sub_with_phantoms = petsc_dm_create_submesh_from_label(
-            self.dm, label_name, label_value, marked_faces=True,
-        )
+        # Stage 1: cd-1 DM (with the phantom upward-DAG stratum). It keeps a face
+        # only when all its vertices are marked, and gmsh leaves the vertices of
+        # a seam (a sphere's closing meridian, a circle's closing point) out of
+        # the boundary label, so the submesh is cut from the label's faces with
+        # their closure marked, in a label of its own.
+        faces = sis.getIndices() if sis is not None else numpy.empty(0, dtype=PETSc.IntType)
+        f_start, f_end = self.dm.getHeightStratum(1)
+        faces = numpy.asarray(faces)[(faces >= f_start) & (faces < f_end)]
+        surface_label = "_extract_surface_faces"
+        self.dm.createLabel(surface_label)
+        if faces.size:
+            self.dm.getLabel(surface_label).setStratumIS(
+                1, PETSc.IS().createGeneral(faces.astype(PETSc.IntType), comm=PETSc.COMM_SELF))
+        try:
+            self.dm.labelComplete(self.dm.getLabel(surface_label))
+            sub_with_phantoms = petsc_dm_create_submesh_from_label(
+                self.dm, surface_label, 1, marked_faces=True,
+            )
+        finally:
+            self.dm.removeLabel(surface_label)
+        if sub_with_phantoms.hasLabel(surface_label):
+            sub_with_phantoms.removeLabel(surface_label)
         # Stage 2: strip the phantom — keep only the surface cells (height-0
         # of the cd-1 chart, i.e. depth dim-1) and their downward closure.
         surf_dm = petsc_dm_filter_by_label(
@@ -9957,6 +9975,29 @@ class Mesh(Stateful, uw_object):
             pts = pts[(pts >= cS) & (pts < cE)]
             zone[pts - cS] = True
         return zone
+
+    @property
+    def topology(self):
+        """The vertex graph of this mesh: cells, edges, boundary vertices,
+        lumped area and nodal gradient.
+
+        Vertex ``i`` is row ``i`` of ``mesh.X.coords`` and of the ``array`` of
+        every degree-1 continuous :class:`MeshVariable`. Rebuilt after the mesh
+        is deformed or adapted. See
+        :class:`~underworld3.discretisation.MeshTopology`.
+
+        Examples
+        --------
+        >>> cells = mesh.topology.cells          # (n_cells, n_corners)
+        >>> area = mesh.topology.lumped_area     # per vertex, model units
+        """
+        from underworld3.discretisation.mesh_topology import MeshTopology
+
+        cached = getattr(self, "_topology_cache", None)
+        if (cached is None or cached._source_dm is not self.dm
+                or cached._source_version != self._mesh_version):
+            self._topology_cache = MeshTopology(self)
+        return self._topology_cache
 
     @staticmethod
     def _repair_cut(cut_dm, lines, info, reach, verbose):
