@@ -18,6 +18,13 @@ One coupling interval is ``every`` tectonic steps of total length :math:`\Delta 
 Under :class:`ALE` the mesh moves with the surface, so step 2 runs after every
 tectonic step; the surface processes still run every ``every`` steps.
 
+A coupler is saved and restored with the rest of the model
+(``model.save_state`` / ``model.load_state``), surface model included: build
+the same objects in the same order, then load. The restore runs at any point of
+an interval. An ALE run cannot be restored yet: underworld3 refuses a mesh that
+moved since an in-memory snapshot, and a file restores the variables of the
+deformed mesh but not where its nodes were.
+
 The surface model owns the topography; the tectonic model only receives it.
 Every method is collective, and the results do not depend on the number of
 ranks or on how the surface nodes are distributed over them.
@@ -31,11 +38,17 @@ dimensionless (#1081). A callable velocity takes and returns model values.
 Ported from ``uwsp.coupling.coupler.TectonicSurfaceCoupler``.
 """
 
+import json
+import warnings
 from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import ClassVar, Optional
 
 import numpy as np
 
 import underworld3 as uw
+from underworld3.checkpoint import SnapshottableState
+from underworld3.utilities._api_tools import uw_object
 from underworld3.utilities.boundary_flux import _boundary_stratum_is
 from underworld3.utilities.unit_aware_array import UnitAwareArray
 
@@ -148,7 +161,26 @@ class _MeshTop:
                        / i.apply(1.0 / vertex_levels) for i in interpolators], axis=0)
 
 
-class SurfaceCoupler:
+@dataclass
+class SurfaceCouplerState(SnapshottableState):
+    """This rank's part of a coupler and of its surface model, for a restart."""
+
+    _per_rank: ClassVar[bool] = True
+    time: float = 0.0
+    steps: int = 0
+    history: list = field(default_factory=list)
+    elapsed: float = 0.0
+    count: int = 0
+    displacement: Optional[np.ndarray] = None
+    surface: Optional[dict] = None
+
+
+def _plain(value):
+    """``value`` with numpy scalars made Python numbers, so that it is JSON."""
+    return json.loads(json.dumps(value, default=lambda x: x.item() if hasattr(x, "item") else str(x)))
+
+
+class SurfaceCoupler(uw_object):
     r"""Couple an underworld3 tectonic mesh with a surface-process model.
 
     Call :meth:`step` once after every tectonic step.
@@ -209,6 +241,7 @@ class SurfaceCoupler:
                 raise TypeError(f"feedback must be Feedback strategies, got {type(strategy).__name__}")
         # a strategy that moves the mesh goes first: the others read the nodes where it put them
         self.feedback = tuple(sorted(feedback, key=lambda strategy: not strategy.moves_mesh))
+        super().__init__()
 
         self.mesh = mesh
         self.velocity = velocity
@@ -235,6 +268,35 @@ class SurfaceCoupler:
             strategy.attach(self)
         if sync_initial:
             self.update_feedback()
+        uw.get_default_model()._register_state_bearer(self)
+
+    @property
+    def state(self):
+        """What a restart needs of this rank (no communication): see ``model.save_state``."""
+        surface = self.surface.checkpoint_state()
+        if surface is None:
+            warnings.warn(f"{type(self.surface).__name__} cannot be restarted: its state is not saved",
+                          RuntimeWarning, stacklevel=2)
+        return SurfaceCouplerState(
+            time=self.time, steps=self.steps, history=_plain(self.history), elapsed=self._elapsed,
+            count=self._count, surface=surface,
+            displacement=None if self._displacement is None else self._displacement.copy())
+
+    @state.setter
+    def state(self, value):
+        # collective: the snapshot restores every rank's state-bearers in the same order
+        if value.surface is None:
+            raise ValueError(f"the snapshot holds no state of the {type(self.surface).__name__} surface model")
+        self.surface.restore_state(value.surface)
+        self.time = float(value.time)
+        self.steps = int(value.steps)
+        self.history = [dict(record) for record in value.history]
+        self._elapsed = float(value.elapsed)
+        self._count = int(value.count)
+        self._displacement = (None if value.displacement is None
+                              else np.asarray(value.displacement, dtype=float).reshape(-1, 3))
+        for strategy in self.feedback:
+            strategy._check_restored()
 
     def _reset_interval(self):
         self._displacement = None
@@ -408,6 +470,9 @@ class Feedback:
         """Pass the current surface to the tectonic model (collective); return diagnostics as a dict."""
         raise NotImplementedError
 
+    def _check_restored(self):
+        """Refuse a restore that left the tectonic model out of step with the surface (collective)."""
+
 
 class StickyAir(Feedback):
     """Rock above the surface becomes air (erosion), air below it becomes sediment (deposition).
@@ -562,8 +627,23 @@ class ALE(Feedback):
         else:
             new = unit_vectors(self._x0) * level[:, None]
         coupler.mesh.deform(UnitAwareArray(new, units="dimensionless"), dt=dt)
+        self._applied = True
         self._record(lowest_surface=lowest)
         return {}
+
+    def _check_restored(self):
+        if not getattr(self, "_applied", False):
+            return
+        coupler, top = self.coupler, self.coupler._top
+        h, _ = coupler.surface_height(self._x0[top.rows], self._surface_at_top)
+        surface = h if coupler.geometry == "box" else coupler.surface.radius + h
+        level = top.vertex_levels(_mesh_coords(coupler.mesh))
+        off = _allreduce(float(np.abs(level - surface).max()) if level.size else 0.0, "max")
+        scale = _allreduce(float(np.abs(surface).max()) if surface.size else 0.0, "max")
+        if off > 1.0e-9 * max(scale, 1.0e-300):
+            raise ValueError("the top of the mesh is not on the restored surface: a snapshot file restores the "
+                             "variables of an ALE mesh but not where its nodes were, so an ALE run cannot "
+                             "restart from a file yet")
 
 
 class FreeSurface(Feedback):

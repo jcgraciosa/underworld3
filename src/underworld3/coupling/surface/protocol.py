@@ -118,6 +118,18 @@ class SurfaceModel(abc.ABC):
     def close(self):
         """Release the backend's processes and PETSc objects (collective); nothing to release by default."""
 
+    def checkpoint_state(self):
+        """This rank's part of the model's state, for a restart: a dict of numbers and arrays.
+
+        Read without communication, as a snapshot reads it on each rank alone.
+        ``None`` (the default) when the backend cannot be restarted.
+        """
+        return None
+
+    def restore_state(self, state):
+        """Put back a :meth:`checkpoint_state` of this rank (collective)."""
+        raise NotImplementedError(f"{type(self).__name__} cannot be restarted")
+
     def node_positions(self):
         r"""Owned nodes as points of the tectonic model: :math:`(x, y, h)`, or :math:`(R + h)\hat{\mathbf r}`."""
         coords = np.asarray(self.node_coordinates(), dtype=float)
@@ -354,6 +366,13 @@ class MeshSurface(SurfaceModel):
         topology.dm.localToGlobal(local, owned, addv=False)
         topology.dm.globalToLocal(owned, local, addv=False)
         return local.getArray().copy()
+
+    def checkpoint_state(self):
+        return {"height": self._local_height(), "time": float(getattr(self, "time", 0.0))}
+
+    def restore_state(self, state):
+        self._write_height(np.asarray(state["height"], dtype=float))
+        self.time = float(state["time"])
 
     def close(self):
         if self._ghost_vectors is not None:

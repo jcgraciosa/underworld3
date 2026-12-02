@@ -179,6 +179,23 @@ class GosplSurface(SurfaceModel):
         self.model.dm.globalToLocal(self._owned_vector, self._local_vector)
         return self._local_vector.getArray().copy()
 
+    def checkpoint_state(self):
+        model = self.model
+        # tNow and dt: goSPL refuses a step past its YAML end and rebuilds the operators of a new dt
+        return {"h": model.hGlobal.getArray().copy(), "cumED": model.cumED.getArray().copy(),
+                "tNow": float(model.tNow), "dt": float(model.dt), "time": float(getattr(self, "time", 0.0))}
+
+    def restore_state(self, state):
+        self._check_live()
+        model = self.model
+        model.hGlobal.setArray(np.asarray(state["h"], dtype=float))
+        model.dm.globalToLocal(model.hGlobal, model.hLocal)
+        model.cumED.setArray(np.asarray(state["cumED"], dtype=float))
+        model.dm.globalToLocal(model.cumED, model.cumEDLocal)
+        model.tNow = float(state["tNow"])
+        model.dt = float(state["dt"])
+        self.time = float(state["time"])
+
     def _run_processes(self, dt):
         self._check_live()
         model = self.model
