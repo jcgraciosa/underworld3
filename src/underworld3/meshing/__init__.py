@@ -80,6 +80,12 @@ from .bounding_surface import (
 )
 from .extrude import extrude_sheet
 
+from .points import (
+    DelaunayMesh,
+    SphericalDelaunayMesh,
+    icosahedral_points,
+)
+
 # Make all functions available at module level for backward compatibility
 __all__ = [
     # Cartesian meshes
@@ -93,6 +99,10 @@ __all__ = [
     "SegmentofSphere",
     "CubedSphere",
     "SphericalManifold",
+    # Meshes through scattered points
+    "DelaunayMesh",
+    "SphericalDelaunayMesh",
+    "icosahedral_points",
     # Annulus/cylindrical meshes
     "Annulus",
     "QuarterAnnulus",

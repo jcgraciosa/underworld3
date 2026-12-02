@@ -275,6 +275,9 @@ class Params:
         if isinstance(default, Param):
             # Check if option exists before trying to get it
             if opts.hasName(name):
+                if default.type == ParamType.BOOLEAN:
+                    # a bare -flag has no value to parse, and PETSc reads it as true
+                    return opts.getBool(name, default.value)
                 val_str = opts.getString(name, "")
                 if val_str:
                     # Parse and validate - let errors propagate

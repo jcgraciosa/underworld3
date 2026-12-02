@@ -89,6 +89,26 @@
 .. autofunction:: underworld3.meshing.SphericalShellInternalBoundary
 ```
 
+## Meshes Through Scattered Points
+
+### DelaunayMesh
+
+```{eval-rst}
+.. autofunction:: underworld3.meshing.DelaunayMesh
+```
+
+### SphericalDelaunayMesh
+
+```{eval-rst}
+.. autofunction:: underworld3.meshing.SphericalDelaunayMesh
+```
+
+### icosahedral_points
+
+```{eval-rst}
+.. autofunction:: underworld3.meshing.icosahedral_points
+```
+
 ## Geographic Meshes
 
 Regional meshes defined using longitude/latitude coordinates.

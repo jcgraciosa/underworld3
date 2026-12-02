@@ -8,6 +8,9 @@ element computations in Underworld3.
 
 **MeshVariable** -- Field variable defined on mesh (nodal or cell-based storage).
 
+**MeshTopology** -- The vertex graph of a mesh: cells, edges, boundary vertices,
+lumped area and nodal gradient (``mesh.topology``).
+
 **checkpoint_xdmf** -- Save mesh and variables to XDMF format.
 
 **meshVariable_lookup_by_symbol** -- Find mesh variable by its symbol.
@@ -18,6 +21,7 @@ underworld3.meshing : Mesh generation utilities.
 underworld3.swarm : Particle-based discretisation.
 """
 from .discretisation_mesh import Mesh
+from .mesh_topology import MeshTopology
 from .enhanced_variables import EnhancedMeshVariable as MeshVariable
 from .enhanced_variables import IntegrationPointVariable
 from .discretisation_mesh import checkpoint_xdmf

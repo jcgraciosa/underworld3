@@ -455,6 +455,10 @@ if [ $PARALLEL_ONLY -eq 0 ]; then
   batch 3 tests/parallel/test_0682_clamp_by_containing_cell_parallel.py
   # So is adapt's node_budget, one cut for the whole mesh at any rank count (#1122).
   batch 3 tests/parallel/test_1122_adapt_node_budget_global_parallel.py
+  # So is a mesh's vertex graph: lumped areas, gradients and boundary vertices against closed forms.
+  batch 3 tests/parallel/test_1099_mesh_topology_parallel.py
+  # So are meshes through scattered points, their counts and areas in closed form.
+  batch 3 tests/parallel/test_1099_delaunay_meshes_parallel.py
   # test_106*/test_107* were held back pending "a triage/deselect decision". That
   # decision is made: the band is not the unit of exclusion. Of the 243 tests in
   # the deferred bands only 26 are level_3 or tier_c; 55 are level_1 AND tier_a —

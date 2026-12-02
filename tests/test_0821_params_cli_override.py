@@ -13,7 +13,7 @@ import pytest
 
 import underworld3 as uw
 
-pytestmark = [pytest.mark.level_1, pytest.mark.tier_a]
+pytestmark = [pytest.mark.level_1]
 
 
 def _clear(name):
@@ -24,6 +24,7 @@ def _clear(name):
         opts.delValue(name)
 
 
+@pytest.mark.tier_a
 def test_params_applies_cli_override():
     """A -uw_* CLI argument overrides the Params default even when the options
     DB was not pre-populated (the Gadi failure mode in #111)."""
@@ -41,6 +42,7 @@ def test_params_applies_cli_override():
         _clear("uw_cellsize")
 
 
+@pytest.mark.tier_a
 def test_params_uses_default_without_cli():
     """With no CLI override, Params returns its default."""
     saved = sys.argv
@@ -53,6 +55,7 @@ def test_params_uses_default_without_cli():
         sys.argv = saved
 
 
+@pytest.mark.tier_a
 def test_a_negative_value_reaches_the_parameter():
     """A negative CLI value must arrive, not fall back to the default (#642).
 
@@ -85,6 +88,7 @@ def test_a_negative_value_reaches_the_parameter():
         sys.argv = saved
 
 
+@pytest.mark.tier_a
 def test_a_positive_value_still_reaches_the_parameter():
     """Negative control: the fix narrows what counts as an option name, so the
     ordinary positive path has to be shown still working."""
@@ -97,3 +101,25 @@ def test_a_positive_value_still_reaches_the_parameter():
     finally:
         sys.argv = saved
         _clear("sense_642_pos")
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize("argv, expected", [
+    (["-uw_flag_bare"], True),                  # a bare flag is PETSc's spelling of true
+    (["-uw_flag_bare", "false"], False),
+    (["-uw_flag_bare", "true"], True),
+    ([], False),
+], ids=["bare", "false", "true", "absent"])
+def test_a_bare_flag_sets_a_boolean_param(argv, expected):
+    """``-uw_flag`` with no value sets a ``uw.Param(False)``, as it already did a
+    plain ``False`` default: the Param path read the empty value and fell back to
+    the default."""
+    saved = sys.argv
+    try:
+        _clear("uw_flag_bare")
+        sys.argv = ["prog", *argv]
+        params = uw.Params(uw_flag_bare=uw.Param(False, description="a flag"))
+        assert params.uw_flag_bare is expected
+    finally:
+        sys.argv = saved
+        _clear("uw_flag_bare")
