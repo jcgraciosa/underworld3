@@ -44,6 +44,10 @@ class SurfaceEngine(abc.ABC):
     def set_elevation(self, h):
         self._h[...] = np.asarray(h, dtype=float).reshape(-1)
 
+    def output_fields(self):
+        """What the engine records at its nodes, for the output: ``{name: values}``; nothing by default."""
+        return {}
+
     @abc.abstractmethod
     def run(self, dt):
         """Run the surface processes over ``dt``; return ``{"eroded": volume, "deposited": volume}``."""

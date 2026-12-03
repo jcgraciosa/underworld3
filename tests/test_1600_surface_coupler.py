@@ -193,13 +193,6 @@ def test_free_surface_feedback_is_not_available():
 
 
 @pytest.mark.tier_c
-def test_coupler_refuses_a_2d_mesh():
-    mesh = uw.meshing.StructuredQuadBox(elementRes=(2, 2), minCoords=(0.0, 0.0), maxCoords=(1.0, 1.0))
-    with pytest.raises(ValueError, match="3-D"):
-        SurfaceCoupler(mesh, uniform((0.0, 0.0)), root_surface(0.25))
-
-
-@pytest.mark.tier_c
 @pytest.mark.parametrize("form", ["callable", "mesh_variable", "expression"])
 def test_A_pass_through_translates_the_bump(form):
     mesh = tectonic_box((4, 2, 2), top=0.75)

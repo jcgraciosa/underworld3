@@ -13,8 +13,8 @@ ranks wait.
   deposition of Yuan et al. (2019).
 * :class:`~..processes.HillslopeDiffusion` is Landlab's ``LinearDiffuser``.
 
-The perimeter of the raster is the base level, so the box must have
-``base_level="edges"``. Landlab (MIT) is imported only by the engine, when
+The perimeter of the raster is the base level (``base_level="edges"``), or
+its two ends in :math:`x` (``"ends"``, as a strip has). Landlab (MIT) is imported only by the engine, when
 the model is built.
 """
 
@@ -41,9 +41,9 @@ def _check(surface, rivers, hillslope, rain):
         raise NotImplementedError("the 'landlab' backend runs on a BoxSurface: Landlab's grids are planar")
     if surface.geometry != "box":
         raise TypeError(f"landlab runs on a BoxSurface, got {type(surface).__name__}")
-    if surface.base_level != "edges":
+    if surface.base_level not in ("edges", "ends"):
         raise ValueError("landlab: the perimeter of a raster is its boundary, so the base level must be "
-                         f"the edges (base_level='edges'), got {surface.base_level!r}")
+                         f"its edges or its ends (base_level='edges' or 'ends'), got {surface.base_level!r}")
     if rivers is not None:
         if not isinstance(rivers, StreamPower):
             raise TypeError(f"landlab's fluvial process is StreamPower, got {type(rivers).__name__}")
@@ -71,7 +71,7 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, max_substep=None, plac
     Parameters
     ----------
     surface : BoxSurface
-        With ``base_level="edges"``; a ``SphereSurface`` raises :class:`NotImplementedError`.
+        With ``base_level="edges"`` or ``"ends"``; a ``SphereSurface`` raises :class:`NotImplementedError`.
     rivers : StreamPower, optional
         ``receivers`` must be 1.
     hillslope : HillslopeDiffusion, optional
@@ -101,7 +101,7 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, max_substep=None, plac
         return dict(extent=tuple(float(value) for value in surface.extent), resolution=float(surface.resolution),
                     elevation=surface.initial_elevation(points), rivers=rivers, hillslope=hillslope,
                     rain=np.broadcast_to(np.asarray(values, dtype=float), (points.shape[0],)).copy(),
-                    max_substep=max_substep)
+                    max_substep=max_substep, base_level=surface.base_level)
 
     return RootSurface.from_engine("landlab", arguments, placement=placement, python=python,
                                    fixed_boundary=fixed_boundary, timeout=timeout)

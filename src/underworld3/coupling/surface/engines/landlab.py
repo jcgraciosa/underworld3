@@ -2,7 +2,10 @@ r"""Landlab (Hobley et al. 2017; Barnhart et al. 2020) as a serial surface engin
 
 Landlab runs on a ``RasterModelGrid`` of the box: a regular grid whose
 perimeter nodes are the base level (Landlab's fixed-value boundary) and whose
-other nodes are core nodes. The coupler sees the raster as a triangulation,
+other nodes are core nodes. With the base level at the box's two ends in
+:math:`x` only, the rows along :math:`y = y_0` and :math:`y_1` are closed
+(Landlab leaves them alone) and take the elevation of the row next to them, so
+a strip keeps the same elevation across its width. The coupler sees the raster as a triangulation,
 each cell split along one diagonal; its lumped P1 area at a core node is
 Landlab's cell area :math:`\Delta x\,\Delta y`, so the budgets and Landlab's
 discharge integrate over the same areas.
@@ -55,6 +58,8 @@ class LandlabEngine(SurfaceEngine):
     max_substep : float, optional
         Largest step between two flow routings. The eroders are stable at any
         step, so this bounds accuracy (the network lagging the topography).
+    base_level : {"edges", "ends"}
+        The whole perimeter, or the two ends in :math:`x` (the long sides closed).
 
     Attributes
     ----------
@@ -63,7 +68,7 @@ class LandlabEngine(SurfaceEngine):
     """
 
     def __init__(self, extent, resolution, elevation=0.0, rivers=None, hillslope=None, rain=1.0,
-                 max_substep=None):
+                 max_substep=None, base_level="edges"):
         try:
             from landlab import RasterModelGrid
             from landlab.components import ErosionDeposition, FastscapeEroder, FlowAccumulator, LinearDiffuser
@@ -91,6 +96,17 @@ class LandlabEngine(SurfaceEngine):
         self.grid = RasterModelGrid(shape, xy_spacing=spacing, xy_of_lower_left=(points[0, 0], points[0, 1]))
         # one array shared with Landlab: set_elevation and Landlab's components both write to it
         self._h = self.grid.add_field("topographic__elevation", self._h, at="node")
+        self._mirrored = None
+        if base_level == "ends":
+            self.grid.set_closed_boundaries_at_grid_edges(right_is_closed=False, top_is_closed=True,
+                                                          left_is_closed=False, bottom_is_closed=True)
+            self.fixed = self.grid.status_at_node == self.grid.BC_NODE_IS_FIXED_VALUE
+            first, last = np.arange(columns), (rows - 1) * columns + np.arange(columns)
+            # each closed row and the row next to it
+            self._mirrored = (np.concatenate((first, last)), np.concatenate((first + columns, last - columns)))
+            self._mirror()
+        elif base_level != "edges":
+            raise ValueError(f"Landlab's base level is the raster's 'edges' or its 'ends', got {base_level!r}")
 
         self._router = None
         self._fluvial_component = None
@@ -126,6 +142,19 @@ class LandlabEngine(SurfaceEngine):
         if hillslope and hillslope["kappa"] > 0.0:
             self._diffuser = LinearDiffuser(self.grid, linear_diffusivity=float(hillslope["kappa"]))
 
+    def _mirror(self):
+        """Give the closed rows the elevation of the rows next to them (base level at the ends)."""
+        if self._mirrored is not None:
+            closed, inner = self._mirrored
+            self._h[closed] = self._h[inner]
+
+    def output_fields(self):
+        """Landlab's discharge and drainage area, from the last routing."""
+        if self._router is None:
+            return {}
+        return {name: np.array(self.grid.at_node[field], dtype=float)
+                for name, field in (("discharge", "surface_water__discharge"), ("drainage_area", "drainage_area"))}
+
     def run(self, dt):
         r"""Run over ``dt``; returns the budget.
 
@@ -143,12 +172,14 @@ class LandlabEngine(SurfaceEngine):
                 self._router.run_one_step()
                 before = self._h.copy()
                 self._rivers.run_one_step(step)
+                self._mirror()
                 change = (self._h - before) * self.node_area
                 eroded -= float(np.sum(np.minimum(change, 0.0)))
                 deposited += float(np.sum(np.maximum(change, 0.0)))
             if self._diffuser is not None:
                 before = self._h.copy()
                 self._diffuser.run_one_step(step)
+                self._mirror()
                 outflow -= float(np.sum((self._h - before) * self.node_area))
         return {"eroded": eroded, "deposited": deposited, "hillslope_outflow": outflow, "filled": 0.0,
                 "accounting": self.accounting, "substeps": substeps}

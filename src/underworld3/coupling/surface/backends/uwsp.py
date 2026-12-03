@@ -16,7 +16,8 @@ The processes map onto uwsp as follows.
   acting on ``Quagmire.topography``, with the base level as a Dirichlet condition.
 
 A box is an :func:`underworld3.meshing.UnstructuredSimplexBox` whose edges are
-the outflow boundary (uwsp's ``All_Boundaries`` convention); a sphere is an
+the outflow boundary (uwsp's ``All_Boundaries`` convention), or only its
+``Left`` and ``Right`` edges with ``base_level="ends"``; a sphere is an
 :func:`underworld3.meshing.SphericalManifold` with the sea level as Quagmire's
 ``base_level``.
 
@@ -45,6 +46,8 @@ _RATE_FLOOR = 1.0e-6
 _FILL_PASSES = 50
 _MAX_SUBSTEPS = 100000
 _FILL_MODES = (False, "routing", "surface")
+# Quagmire's outflow boundaries for each base level of a box (UnstructuredSimplexBox labels); None: its default
+_OUTFLOW = {"edges": None, "ends": ["Left", "Right"], "none": []}
 
 
 def available():
@@ -195,6 +198,14 @@ class UwspSurface(MeshSurface):
         for key in ("eroded", "deposited", "hillslope_outflow"):
             budget[key] = _allsum(budget[key])
         return budget
+
+    def output_fields(self):
+        """uwsp's discharge and the erosion and deposition rates of the last sub-step."""
+        if self.erosion is None:
+            return {}
+        return {"discharge": self._owned_values(self.erosion.discharge),
+                "erosion_rate": self._owned_values(self.erosion.erosion_rate),
+                "deposition_rate": self._owned_values(self.erosion.deposition_rate)}
 
     def _owned_values(self, variable):
         return np.asarray(variable.array[:, 0, 0])[self.topology.owned]
@@ -361,10 +372,10 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
         raise TypeError(f"uwsp's hillslope process is HillslopeDiffusion, got {type(hillslope).__name__}")
 
     if surface.geometry == "box":
-        if surface.base_level not in ("edges", "none"):
-            raise ValueError(f"uwsp: a box's base_level must be 'edges' or 'none', got {surface.base_level!r}")
-        has_base_level = surface.base_level == "edges"
-        outflow = None if has_base_level else []
+        if surface.base_level not in _OUTFLOW:
+            raise ValueError(f"uwsp: a box's base_level must be 'edges', 'ends' or 'none', got {surface.base_level!r}")
+        has_base_level = surface.base_level != "none"
+        outflow = _OUTFLOW[surface.base_level]
         base_level = None
     else:
         has_base_level = surface.sea_level is not None
@@ -374,7 +385,7 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, cell_size=None, fill_p
     if rivers is not None:
         if not has_base_level:
             raise ValueError("uwsp: rivers need a base level for water and sediment to leave the surface "
-                             "(a box with base_level='edges', or a sphere with a sea_level)")
+                             "(a box with base_level='edges' or 'ends', or a sphere with a sea_level)")
         if int(rivers.receivers) != rivers.receivers or rivers.receivers < 1:
             raise ValueError(f"StreamPower.receivers must be a positive integer, got {rivers.receivers!r}")
         if rivers.K < 0.0 or rivers.G < 0.0:

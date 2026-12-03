@@ -55,6 +55,19 @@ def lumped_area(points, cells):
     return sum(np.bincount(cells[:, k], weights=share, minlength=points.shape[0]) for k in range(3))
 
 
+def base_level_nodes(points, extent, base_level):
+    """The nodes of a box that are base level: on its ``"edges"``, its ``"ends"`` (x = x0, x1), or ``"none"``."""
+    x0, x1, y0, y1 = extent
+    ends = np.isclose(points[:, 0], x0) | np.isclose(points[:, 0], x1)
+    if base_level == "ends":
+        return ends
+    if base_level == "edges":
+        return ends | np.isclose(points[:, 1], y0) | np.isclose(points[:, 1], y1)
+    if base_level == "none":
+        return np.zeros(points.shape[0], dtype=bool)
+    raise ValueError(f"a box's base_level is 'edges', 'ends' or 'none', got {base_level!r}")
+
+
 def box_triangulation(extent, resolution, jitter=0.2, seed=0, lattice="jittered"):
     r"""A Delaunay triangulation of a rectangle, with nodes on its edges.
 

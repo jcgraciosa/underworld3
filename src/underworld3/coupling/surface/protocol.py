@@ -118,6 +118,13 @@ class SurfaceModel(abc.ABC):
     def close(self):
         """Release the backend's processes and PETSc objects (collective); nothing to release by default."""
 
+    def output_fields(self):
+        """What the backend records at the owned nodes, for the output: ``{name: values}`` (collective).
+
+        Values are in model units, one per node (or one row). Nothing by default.
+        """
+        return {}
+
     def checkpoint_state(self):
         """This rank's part of the model's state, for a restart: a dict of numbers and arrays.
 

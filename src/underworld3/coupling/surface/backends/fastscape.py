@@ -23,7 +23,7 @@ import numbers
 
 import numpy as np
 
-from ..engines.geometry import box_triangulation
+from ..engines.geometry import base_level_nodes, box_triangulation
 from ..engines.fastscape import _check_routing
 from ..placement import RootSurface
 from ..processes import HillslopeDiffusion, StreamPower
@@ -44,8 +44,8 @@ def _check(surface, rivers, hillslope, rain, jitter, multiple_flow):
             "A sphere would be fastscapelib's HealpixGrid, which this backend does not use yet")
     if surface.geometry != "box":
         raise TypeError(f"fastscape runs on a BoxSurface, got {type(surface).__name__}")
-    if surface.base_level not in ("edges", "none"):
-        raise ValueError(f"a box's base_level must be 'edges' or 'none', got {surface.base_level!r}")
+    if surface.base_level not in ("edges", "ends", "none"):
+        raise ValueError(f"a box's base_level must be 'edges', 'ends' or 'none', got {surface.base_level!r}")
     if rivers is not None:
         if not isinstance(rivers, StreamPower):
             raise TypeError(f"fastscape's fluvial process is StreamPower, got {type(rivers).__name__}")
@@ -55,8 +55,9 @@ def _check(surface, rivers, hillslope, rain, jitter, multiple_flow):
         _check_routing(rivers.receivers, rivers.n, multiple_flow)
         if rivers.K < 0.0:
             raise ValueError(f"StreamPower.K must be non-negative, got {rivers.K}")
-        if surface.base_level != "edges":
-            raise ValueError("fastscape: rivers need a base level to leave the surface (base_level='edges')")
+        if surface.base_level == "none":
+            raise ValueError("fastscape: rivers need a base level to leave the surface "
+                             "(base_level='edges' or 'ends')")
     if hillslope is not None:
         if not isinstance(hillslope, HillslopeDiffusion):
             raise TypeError(f"fastscape's hillslope process is HillslopeDiffusion, got {type(hillslope).__name__}")
@@ -110,8 +111,8 @@ def build(surface, rivers=None, hillslope=None, rain=1.0, max_substep=None, jitt
     _check(surface, rivers, hillslope, rain, jitter, multiple_flow)
 
     def arguments():
-        points, cells, edge = box_triangulation(surface.extent, surface.resolution, jitter=jitter, seed=seed)
-        fixed = edge if surface.base_level == "edges" else np.zeros_like(edge)
+        points, cells, _ = box_triangulation(surface.extent, surface.resolution, jitter=jitter, seed=seed)
+        fixed = base_level_nodes(points, surface.extent, surface.base_level)
         values = rain(points) if callable(rain) else rain
         return dict(points=points, cells=cells, fixed=fixed, elevation=surface.initial_elevation(points),
                     rivers=rivers, hillslope=hillslope,

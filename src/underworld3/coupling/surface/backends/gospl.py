@@ -26,8 +26,8 @@ The processes map onto goSPL's input as follows.
 * the rain: ``climate: uniform``, or a map for a function of the nodes.
 
 A box is the hex lattice of :func:`~..engines.geometry.box_triangulation`, with
-fixed base-level edges (``bc: 'ffff'``) or walls (``'wwww'``,
-``base_level="none"``). It has no obtuse triangle, so goSPL's Voronoi areas
+fixed base-level edges (``bc: 'ffff'``), fixed ends and walls along :math:`y`
+(``'wfwf'``, ``base_level="ends"``), or walls (``'wwww'``, ``base_level="none"``). It has no obtuse triangle, so goSPL's Voronoi areas
 tile the box, as the budgets need. A sphere is the convex hull of a Fibonacci
 lattice, with ``sea_level`` as goSPL's sea level.
 
@@ -61,7 +61,7 @@ import numpy as np
 
 import underworld3 as uw
 
-from ..engines.geometry import box_triangulation, elevation_datum, sphere_triangulation
+from ..engines.geometry import base_level_nodes, box_triangulation, elevation_datum, sphere_triangulation
 from ..processes import HillslopeDiffusion, StreamPower
 from ..protocol import SurfaceModel, _allmax, _allsum, _require_distributed
 
@@ -77,6 +77,8 @@ _NATIVE_CELLS_PER_STEP = 0.5
 # Flat-limiter scale relative to the initial relief: small enough to leave the stream-power law intact
 _LIMITER_PER_RELIEF = 1.0e-6
 _MAX_RECEIVERS = 6
+# goSPL's edge conditions [North, East, South, West] of each base level of a box: f fixed, w wall
+_EDGE_CONDITIONS = {"edges": "ffff", "ends": "wfwf", "none": "wwww"}
 
 #: the GosplSurface whose mesh goSPL's Fortran module holds
 _live = None
@@ -178,6 +180,14 @@ class GosplSurface(SurfaceModel):
         self._owned_vector.setArray(np.asarray(values, dtype=float))
         self.model.dm.globalToLocal(self._owned_vector, self._local_vector)
         return self._local_vector.getArray().copy()
+
+    def output_fields(self):
+        """goSPL's records: its flow accumulation (the discharge) and fluvial rate (deposition positive)."""
+        model = self.model
+        if model.fast:
+            # no processes: goSPL routes no water
+            return {}
+        return {"discharge": model.FAG.getArray().copy(), "erosion_deposition_rate": model.Eb.getArray().copy()}
 
     def checkpoint_state(self):
         model = self.model
@@ -312,10 +322,10 @@ def write_inputs(surface, workdir, rivers=None, hillslope=None, rain=1.0, advect
     mesh = workdir / "surface"
 
     if surface.geometry == "box":
-        points, cells, edges = box_triangulation(surface.extent, surface.resolution, lattice="hex")
+        points, cells, _ = box_triangulation(surface.extent, surface.resolution, lattice="hex")
         elevation = surface.initial_elevation(points)
         coords = np.column_stack((points, np.zeros(points.shape[0])))
-        base = edges if surface.base_level == "edges" else np.zeros(edges.size, dtype=bool)
+        base = base_level_nodes(points, surface.extent, surface.base_level)
     else:
         coords, cells = sphere_triangulation(surface.radius, surface.resolution)
         points = coords
@@ -351,7 +361,7 @@ def write_inputs(surface, workdir, rivers=None, hillslope=None, rain=1.0, advect
               "nodep: True",
               f"advect: {_yaml_string(advect)}"]
     if surface.geometry == "box":
-        domain.append(f"bc: {_yaml_string('ffff' if surface.base_level == 'edges' else 'wwww')}")
+        domain.append(f"bc: {_yaml_string(_EDGE_CONDITIONS[surface.base_level])}")
     else:
         domain.append(f"radius: {_yaml_float(surface.radius)}")
     if rivers is None and hillslope is None:
@@ -394,12 +404,12 @@ def _check_processes(surface, rivers, hillslope, advect):
         raise TypeError(f"goSPL's hillslope process is HillslopeDiffusion, got {type(hillslope).__name__}")
     if advect not in _ADVECTION_SCHEMES:
         raise ValueError(f"goSPL's advection scheme must be one of {_ADVECTION_SCHEMES}, got {advect!r}")
-    if surface.geometry == "box" and surface.base_level not in ("edges", "none"):
-        raise ValueError(f"goSPL: a box's base_level must be 'edges' or 'none', got {surface.base_level!r}")
+    if surface.geometry == "box" and surface.base_level not in _EDGE_CONDITIONS:
+        raise ValueError(f"goSPL: a box's base_level must be 'edges', 'ends' or 'none', got {surface.base_level!r}")
     if rivers is not None:
         if surface.geometry == "box" and surface.base_level == "none":
             raise ValueError("goSPL: rivers need a base level for water and sediment to leave the box "
-                             "(base_level='edges')")
+                             "(base_level='edges' or 'ends')")
         if int(rivers.receivers) != rivers.receivers or not 1 <= rivers.receivers <= _MAX_RECEIVERS:
             raise ValueError(f"goSPL: StreamPower.receivers must be an integer from 1 to {_MAX_RECEIVERS}, "
                              f"got {rivers.receivers!r}")

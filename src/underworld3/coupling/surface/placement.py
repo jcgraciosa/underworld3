@@ -148,6 +148,10 @@ class RootSurface(SurfaceModel):
     def _advect(self, v_h, dt):
         self._on_root(lambda engine: engine.advect(v_h, dt), None)
 
+    def output_fields(self):
+        # an engine named by path need not subclass SurfaceEngine, so output_fields() is optional
+        return self._on_root(lambda engine: engine.output_fields() if hasattr(engine, "output_fields") else {}, {})
+
     def _run_processes(self, dt):
         return uw.mpi.comm.bcast(self._on_root(lambda engine: engine.run(dt), None), root=0)
 

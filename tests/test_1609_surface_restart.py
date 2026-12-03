@@ -6,7 +6,7 @@ saves the model and stops, mid-interval; a new process builds the same objects,
 loads the file and takes the last two. Both end with the same surface, particle
 materials and coupler record, on 1 and on 2 ranks: goSPL to round-off, uwsp to
 1e-13 (2026-12-02), as its flow solves start from their last solution, which is
-not saved.
+not saved. The coupler's output fields agree too.
 
 An in-memory snapshot (``model.save_state()``) takes a step back. An ALE run
 cannot be restored yet: underworld3 refuses a mesh that moved since an in-memory
@@ -20,6 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 
@@ -115,6 +116,7 @@ def _work(backend, mode, directory):
         uw.get_default_model().save_state(file=snapshot)
         return
     result = _record(coupler, material)
+    coupler.write_timestep(mode, 0, outputPath=str(directory))
     if uw.mpi.rank == 0:
         np.savez(directory / f"{mode}.npz", **result)
     coupler.surface.close()
@@ -154,6 +156,16 @@ def test_a_restarted_run_ends_where_an_uninterrupted_one_does(backend, ranks, tm
     # the interval that the save cut in two is recorded once, at the same time
     assert np.array_equal(whole["record_times"], restarted["record_times"])
     assert np.allclose(whole["eroded"], restarted["eroded"], rtol=1.0e-10, atol=0.0)
+    # the output's interval fields: the interval cut in two keeps its mean velocity, the sum its first interval
+    for name in ("velocity", "erosion_deposition", "cumulative_erosion_deposition"):
+        written = [_written(tmp_path / f"{mode}.surface.00000.h5", name) for mode in ("uninterrupted", "continued")]
+        assert np.abs(written[0]).max() > 0.0
+        assert np.abs(written[0] - written[1]).max() < TOLERANCE[backend]
+
+
+def _written(path, name):
+    with h5py.File(path, "r") as handle:
+        return handle["fields"][name][...]
 
 
 def _uwsp_or_skip():

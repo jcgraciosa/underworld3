@@ -173,6 +173,10 @@ class FastscapeEngine(SurfaceEngine):
             self.diffusion = _TriangleDiffusion(self.points, self.cells, self.fixed,
                                                 float(hillslope["kappa"]), self.node_area)
 
+    def output_fields(self):
+        """fastscapelib's discharge of the last sub-step."""
+        return {"discharge": self.discharge.copy()} if self.graph is not None else {}
+
     def _eroder(self, tolerance):
         return self._fs.SPLEroder(self.graph, k_coef=self._k_coef, area_exp=self._m,
                                   slope_exp=self._n, tolerance=tolerance)

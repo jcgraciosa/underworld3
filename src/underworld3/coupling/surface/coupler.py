@@ -25,6 +25,14 @@ an interval. An ALE run cannot be restored yet: underworld3 refuses a mesh that
 moved since an in-memory snapshot, and a file restores the variables of the
 deformed mesh but not where its nodes were.
 
+:meth:`SurfaceCoupler.write_timestep` writes the surface beside the tectonic
+model's ``mesh.write_timestep`` output, with the same name and index.
+
+A 2-D tectonic model :math:`(x, z)` couples to a strip, a narrow box surface
+(:class:`~.surfaces.StripSurface`): the velocity :math:`(v_x, v_z)` at a node of
+the strip is :math:`(v_x, 0, v_z)`, and the tectonic model receives the strip
+averaged across its width, as underworld2 coupled Badlands.
+
 The surface model owns the topography; the tectonic model only receives it.
 Every method is collective, and the results do not depend on the number of
 ranks or on how the surface nodes are distributed over them.
@@ -94,8 +102,8 @@ def _mesh_coords(mesh):
 
 
 def _level(points, geometry):
-    """Height :math:`z` (box) or radius (sphere) of ``points``."""
-    return points[:, 2].copy() if geometry == "box" else np.linalg.norm(points, axis=1)
+    """Height (box: the last coordinate, :math:`z`) or radius (sphere) of ``points``."""
+    return points[:, -1].copy() if geometry == "box" else np.linalg.norm(points, axis=1)
 
 
 class _MeshTop:
@@ -161,6 +169,70 @@ class _MeshTop:
                        / i.apply(1.0 / vertex_levels) for i in interpolators], axis=0)
 
 
+class _MeshTopLine:
+    r"""The top boundary of a 2-D tectonic mesh, for its level above any :math:`x` (collective).
+
+    The vertices of the boundary keep their :math:`x` as the mesh moves; the
+    level between two of them is linear. Every rank holds the :math:`x` of all
+    of them, so a level needs one gather of the vertices' levels.
+
+    Attributes
+    ----------
+    rows : ndarray of int
+        Rows of this rank's mesh coordinates that are vertices of the top.
+    """
+
+    def __init__(self, mesh, boundary):
+        dm = mesh.dm
+        v0, v1 = dm.getDepthStratum(0)
+        f0, f1 = dm.getHeightStratum(1)
+        section = dm.getCoordinateSection()
+        stratum = _boundary_stratum_is(dm, mesh, boundary)
+        rows = []
+        for point in (stratum.getIndices() if stratum else []):
+            if f0 <= point < f1:
+                closure = dm.getTransitiveClosure(point)[0]
+                rows += [section.getOffset(p) // mesh.cdim for p in closure if v0 <= p < v1]
+        if _allreduce(len(rows)) == 0:
+            raise ValueError(f"the boundary {boundary!r} of the mesh has no edges to carry the surface")
+        self.rows = np.unique(np.asarray(rows, dtype=np.int64))
+        x = np.concatenate(uw.mpi.comm.allgather(_mesh_coords(mesh)[self.rows, 0]))
+        # a vertex on two ranks has the same x on both
+        self._x, self._first = np.unique(x, return_index=True)
+
+    def vertex_levels(self, coords):
+        """Levels :math:`z` of the top's vertices in the mesh coordinates ``coords``."""
+        return coords[self.rows, -1]
+
+    def interpolators(self, points):
+        """What :meth:`level` needs of this rank's ``points``: their :math:`x`."""
+        return np.asarray(points, dtype=float)[:, 0].copy()
+
+    def level(self, x, vertex_levels):
+        """Level of the top above ``x``, its vertices at ``vertex_levels``."""
+        levels = np.concatenate(uw.mpi.comm.allgather(np.asarray(vertex_levels, dtype=float)))[self._first]
+        return np.interp(x, self._x, levels)
+
+
+class _WidthAverage:
+    r"""Values of a strip at points :math:`(x, z)` of a 2-D model, averaged across its width (collective).
+
+    The strip is sampled above each point's :math:`x` on ``lines`` of constant
+    :math:`y`, the midpoints of equal bands across it. A point is outside where
+    a sample is.
+    """
+
+    def __init__(self, surface, points, lines):
+        x = np.asarray(points, dtype=float).reshape(-1, 2)[:, 0]
+        self._count = len(lines)
+        self._samples = surface.interpolator(np.column_stack((np.repeat(x, self._count),
+                                                              np.tile(lines, x.size))))
+        self.outside = np.asarray(self._samples.outside, dtype=bool).reshape(-1, self._count).any(axis=1)
+
+    def apply(self, values):
+        return self._samples.apply(values).reshape(-1, self._count).mean(axis=1)
+
+
 @dataclass
 class SurfaceCouplerState(SnapshottableState):
     """This rank's part of a coupler and of its surface model, for a restart."""
@@ -173,6 +245,21 @@ class SurfaceCouplerState(SnapshottableState):
     count: int = 0
     displacement: Optional[np.ndarray] = None
     surface: Optional[dict] = None
+    interval_velocity: Optional[np.ndarray] = None
+    interval_change: Optional[np.ndarray] = None
+    total_change: Optional[np.ndarray] = None
+
+
+def _copy(values):
+    return None if values is None else np.array(values, copy=True)
+
+
+def _rows(values, columns=None):
+    """A restored array, one row per owned node; ``None`` stays ``None``."""
+    if values is None:
+        return None
+    values = np.asarray(values, dtype=float)
+    return values.reshape(-1, columns) if columns else values.reshape(-1)
 
 
 def _plain(value):
@@ -188,12 +275,12 @@ class SurfaceCoupler(uw_object):
     Parameters
     ----------
     mesh : underworld3.discretisation.Mesh
-        The tectonic mesh: a 3-D box (``surface.geometry == "box"``) or a
-        spherical shell (``"sphere"``).
+        The tectonic mesh: a box (``surface.geometry == "box"``), 3-D or 2-D
+        :math:`(x, z)` under a strip, or a spherical shell (``"sphere"``).
     velocity : MeshVariable, sympy vector or callable
         The tectonic velocity. A MeshVariable or expression is sampled with
         :func:`underworld3.function.global_evaluate`; a callable
-        ``f(points) -> (n, 3)`` (prescribed kinematics) is called on every
+        ``f(points) -> (n, dim)`` (prescribed kinematics) is called on every
         rank, possibly with no points.
     surface : SurfaceModel
         The surface-process model, e.g. from :func:`~.api.SurfaceProcess`.
@@ -218,18 +305,28 @@ class SurfaceCoupler(uw_object):
         The boundary of the mesh under the surface: ``"Top"`` in a box and
         ``"Upper"`` on a shell by default.
 
+    A 2-D mesh receives the strip averaged across its width, sampled on lines
+    along the strip about one node spacing apart.
+
     Attributes
     ----------
     history : list of dict
         One record per coupling interval: the surface model's budget
         (``volume_change`` is :math:`\int \Delta h_{SP}\, dA`), ``time``,
         ``step``, ``max_abs_dh`` and what the feedback reported.
+
+    See Also
+    --------
+    write_timestep : the surface beside the tectonic model's output.
     """
 
     def __init__(self, mesh, velocity, surface, feedback=None, every=1, sample_inset=1.0e-6,
                  zero_net_flux=False, sync_initial=True, top_boundary=None):
-        if mesh.cdim != 3:
-            raise ValueError(f"the surface coupler needs a 3-D tectonic mesh, got cdim = {mesh.cdim}")
+        if mesh.cdim not in (2, 3):
+            raise ValueError(f"the surface coupler needs a 2-D or 3-D tectonic mesh, got cdim = {mesh.cdim}")
+        if mesh.cdim == 2 and surface.geometry != "box":
+            raise ValueError("a 2-D tectonic model couples to a strip (a box surface such as StripSurface), "
+                             f"not to a {surface.geometry}")
         if int(every) < 1:
             raise ValueError(f"every must be a positive number of steps, got {every!r}")
         if feedback is None:
@@ -252,13 +349,19 @@ class SurfaceCoupler(uw_object):
         self.time = 0.0
         self.steps = 0
         self.history = []
+        # at the owned surface nodes, for the output: the last interval's mean velocity and change, and the sum
+        self._interval_velocity = None
+        self._interval_change = None
+        self._total_change = None
 
         coords = _mesh_coords(mesh)
         size = _allreduce(float(np.abs(coords).max()) if coords.size else 0.0, "max")
         self._inset = sample_inset * max(size, 1.0e-300)
         self._follows_flow = any(strategy.follows_flow for strategy in self.feedback)
         self._reset_interval()
-        self._top = _MeshTop(mesh, top_boundary or ("Top" if self.geometry == "box" else "Upper"), self.geometry)
+        label = top_boundary or ("Top" if self.geometry == "box" else "Upper")
+        self._top = _MeshTop(mesh, label, self.geometry) if mesh.cdim == 3 else _MeshTopLine(mesh, label)
+        self._lines = self._strip_lines() if mesh.cdim == 2 else None
         with _on_every_rank("reading the surface nodes failed"):
             nodes = self.surface.node_positions()
         # the surface nodes keep their horizontal positions (directions): one interpolator for the run
@@ -279,8 +382,9 @@ class SurfaceCoupler(uw_object):
                           RuntimeWarning, stacklevel=2)
         return SurfaceCouplerState(
             time=self.time, steps=self.steps, history=_plain(self.history), elapsed=self._elapsed,
-            count=self._count, surface=surface,
-            displacement=None if self._displacement is None else self._displacement.copy())
+            count=self._count, surface=surface, displacement=_copy(self._displacement),
+            interval_velocity=_copy(self._interval_velocity), interval_change=_copy(self._interval_change),
+            total_change=_copy(self._total_change))
 
     @state.setter
     def state(self, value):
@@ -293,10 +397,23 @@ class SurfaceCoupler(uw_object):
         self.history = [dict(record) for record in value.history]
         self._elapsed = float(value.elapsed)
         self._count = int(value.count)
-        self._displacement = (None if value.displacement is None
-                              else np.asarray(value.displacement, dtype=float).reshape(-1, 3))
+        self._displacement = _rows(value.displacement, 3)
+        self._interval_velocity = _rows(value.interval_velocity, 3)
+        self._interval_change = _rows(value.interval_change)
+        self._total_change = _rows(value.total_change)
         for strategy in self.feedback:
             strategy._check_restored()
+
+    def _strip_lines(self):
+        """:math:`y` of the lines a 2-D model samples the strip on: midpoints of bands about a node spacing wide."""
+        with _on_every_rank("reading the surface nodes failed"):
+            y = np.asarray(self.surface.node_coordinates(), dtype=float).reshape(-1, 2)[:, 1]
+            area = float(np.sum(self.surface.node_area()))
+        y0 = _allreduce(float(y.min()) if y.size else np.inf, "min")
+        y1 = _allreduce(float(y.max()) if y.size else -np.inf, "max")
+        spacing = np.sqrt(_allreduce(area) / max(_allreduce(y.size), 1))
+        bands = max(2, int(np.ceil((y1 - y0) / spacing)))
+        return y0 + (np.arange(bands) + 0.5) * (y1 - y0) / bands
 
     def _reset_interval(self):
         self._displacement = None
@@ -316,26 +433,29 @@ class SurfaceCoupler(uw_object):
         top = self._top.level(self._top_at_nodes, self._top.vertex_levels(_mesh_coords(self.mesh)))
         if self.geometry == "box":
             points[:, 2] = np.minimum(points[:, 2], top) - self._inset
-            return points
+            return points if self.mesh.cdim == 3 else points[:, [0, 2]]
         radius = np.minimum(np.linalg.norm(points, axis=1), top) - self._inset
         return unit_vectors(points) * radius[:, None]
 
     def sample_velocity(self, points=None):
         """The tectonic velocity, in model units, at this rank's ``points`` (default: :meth:`sample_points`).
 
-        Collective.
+        Collective. Returns three components: a 2-D model's :math:`(v_x, v_z)` as :math:`(v_x, 0, v_z)`.
         """
         if points is None:
             points = self.sample_points()
-        points = np.asarray(points, dtype=float).reshape(-1, 3)
+        dim = self.mesh.cdim
+        points = np.asarray(points, dtype=float).reshape(-1, dim)
         velocity = self.velocity
         if callable(velocity) and not hasattr(velocity, "sym") and not hasattr(velocity, "free_symbols"):
             with _on_every_rank("the velocity failed"):
-                v = _model_values(velocity(points)).reshape(points.shape[0], 3)
-            return v
-        v = uw.function.global_evaluate(getattr(velocity, "sym", velocity), points)
-        with _on_every_rank("the velocity failed"):
-            v = _model_values(v).reshape(points.shape[0], 3)
+                v = _model_values(velocity(points)).reshape(points.shape[0], dim)
+        else:
+            v = uw.function.global_evaluate(getattr(velocity, "sym", velocity), points)
+            with _on_every_rank("the velocity failed"):
+                v = _model_values(v).reshape(points.shape[0], dim)
+        if dim == 2:
+            v = np.column_stack((v[:, 0], np.zeros(v.shape[0]), v[:, 1]))
         return v
 
     def _remove_net_flux(self, v):
@@ -373,18 +493,19 @@ class SurfaceCoupler(uw_object):
 
         self._elapsed += dt
         self._count += 1
+        self._displacement = v * dt if self._displacement is None else self._displacement + v * dt
         if self._follows_flow:
             surface.move(*surface.split_velocity(v), dt)
-        elif self._displacement is None:
-            self._displacement = v * dt
-        else:
-            self._displacement += v * dt
 
         coupled = self._count >= self.every
         if coupled:
+            mean = self._displacement / self._elapsed
             if not self._follows_flow:
-                surface.move(*surface.split_velocity(self._displacement / self._elapsed), self._elapsed)
-            info.update(self._record(surface.erode(self._elapsed)))
+                surface.move(*surface.split_velocity(mean), self._elapsed)
+            dh = surface.erode(self._elapsed)
+            self._interval_velocity, self._interval_change = mean, dh
+            self._total_change = dh if self._total_change is None else self._total_change + dh
+            info.update(self._record(dh))
             self._reset_interval()
         if coupled or self._follows_flow:
             changes = self.update_feedback(dt)
@@ -411,9 +532,33 @@ class SurfaceCoupler(uw_object):
             changes.update(strategy.update(dt) or {})
         return changes
 
+    def write_timestep(self, filename, index, outputPath=""):
+        """Write the surface model beside the tectonic model's output (collective).
+
+        Call it with the ``filename``, ``index`` and ``outputPath`` given to
+        ``mesh.write_timestep``: the surface, draped at its elevation, and its
+        fields go to ``<filename>.surface.<index>.h5`` and ``.xdmf``, which
+        ParaView opens beside the mesh's files (see :mod:`.output`).
+        """
+        from .output import write_surface
+        write_surface(self, filename, index, outputPath)
+
     def surface_height(self, points, interpolator=None):
-        """Elevation of the surface at this rank's tectonic ``points`` (collective). Returns ``(h, interpolator)``."""
-        return self.surface.elevation_at(points, interpolator=interpolator)
+        """Elevation of the surface at this rank's tectonic ``points`` (collective). Returns ``(h, interpolator)``.
+
+        Under a 2-D model, the elevation of the strip averaged across its width.
+        """
+        if self.mesh.cdim == 3:
+            return self.surface.elevation_at(points, interpolator=interpolator)
+        if interpolator is None:
+            interpolator = self.surface_interpolator(points)
+        return interpolator.apply(self.surface.to_triangulation(self.surface.elevation())), interpolator
+
+    def surface_interpolator(self, points):
+        """A reusable interpolator of the surface at this rank's tectonic ``points`` (collective)."""
+        if self.mesh.cdim == 3:
+            return self.surface.interpolator(points)
+        return _WidthAverage(self.surface, points, self._lines)
 
     def mesh_volume(self):
         """Volume of the tectonic mesh (collective): with :class:`ALE`, the volume under the surface."""
@@ -452,7 +597,7 @@ class Feedback:
     def _vertical(self, points):
         """Position of ``points`` along the surface normal: :math:`z`, or the height above the sphere."""
         if self.coupler.geometry == "box":
-            return points[:, 2].copy()
+            return points[:, -1].copy()
         return np.linalg.norm(points, axis=1) - self.coupler.surface.radius
 
     def _record(self, **detail):
@@ -502,7 +647,7 @@ class StickyAir(Feedback):
 
     def update(self, dt=None):
         with _on_every_rank("StickyAir failed"):
-            points = _model_values(self.swarm.coords).reshape(-1, 3)
+            points = _model_values(self.swarm.coords).reshape(-1, self.coupler.mesh.cdim)
         h, interpolator = self.coupler.surface_height(points)
         with _on_every_rank("StickyAir failed"):
             material = np.array(np.asarray(self.material.array, dtype=float)[:, 0, 0])
@@ -547,7 +692,7 @@ class LevelSet(Feedback):
 
     def update(self, dt=None):
         with _on_every_rank("LevelSet failed"):
-            coords = _model_values(self.variable.coords).reshape(-1, 3)
+            coords = _model_values(self.variable.coords).reshape(-1, self.coupler.mesh.cdim)
             moved = self._coords is None or self._coords.shape != coords.shape \
                 or not np.array_equal(self._coords, coords)
         # the interpolator is collective: rebuild it on every rank if any rank's nodes moved
@@ -607,7 +752,7 @@ class ALE(Feedback):
         self._s = (level - self.bottom) / (top.level(self._top_at_nodes, vertex_levels) - self.bottom)
         self._s[top.rows] = 1.0
         self._level0 = level
-        self._surface_at_top = coupler.surface.interpolator(self._x0[top.rows])
+        self._surface_at_top = coupler.surface_interpolator(self._x0[top.rows])
 
     def update(self, dt=None):
         coupler, top = self.coupler, self.coupler._top
@@ -623,7 +768,7 @@ class ALE(Feedback):
         level[top.rows] = surface
         if coupler.geometry == "box":
             new = self._x0.copy()
-            new[:, 2] = level
+            new[:, -1] = level
         else:
             new = unit_vectors(self._x0) * level[:, None]
         coupler.mesh.deform(UnitAwareArray(new, units="dimensionless"), dt=dt)

@@ -193,6 +193,7 @@ _ENGINE_METHODS = {
     "set_elevation": lambda engine, h: engine.set_elevation(h),
     "run": lambda engine, dt: engine.run(dt),
     "advect": lambda engine, v_h, dt: engine.advect(v_h, dt),
+    "output_fields": lambda engine: engine.output_fields() if hasattr(engine, "output_fields") else {},
 }
 
 
@@ -523,6 +524,10 @@ class EngineClient:
     def advect(self, v_h, dt):
         """Advect the topography with the horizontal velocity ``v_h`` over ``dt`` (engines that advect)."""
         self._call("advect", v_h=np.asarray(v_h, dtype=float), dt=float(dt))
+
+    def output_fields(self):
+        """What the engine records at its nodes, for the output."""
+        return self._call("output_fields")
 
     def remote_modules(self):
         """The names of the modules imported in the server process."""

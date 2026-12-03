@@ -21,6 +21,7 @@ for step in range(n_steps):
 | Example | What it shows |
 |---|---|
 | `Ex_Surface_Coupling_Box.py` | A buoyant body lifts the top of a 3-D Stokes box; the dome is eroded by stream power and hillslope creep. Sticky-air feedback by default, ALE with `-uw_feedback ale`. Prints the budget of every coupling interval. |
+| `Ex_Surface_Coupling_2D.py` | The same dome in a 2-D section $(x, z)$, coupled to a strip. Writes the Stokes fields and the surface side by side after every interval. |
 
 ## Backends
 
@@ -29,10 +30,41 @@ for step in range(n_steps):
 | `uwsp` | uwsp (Quagmire flow routing on underworld3) | partitioned over the ranks | put the uwsp repository on `PYTHONPATH` |
 | `fastscape` | fastscapelib | serial, on rank 0 or in another Python (`placement="remote"`) | `pip install fastscapelib`; no deposition (`StreamPower(G=0)`) |
 | `gospl` | goSPL | partitioned over the ranks | |
-| `landlab` | Landlab | serial, on rank 0 or in another Python | `pip install landlab`; a raster with D8 routing, base level on the edges; deposition with `StreamPower(G > 0)` |
+| `landlab` | Landlab | serial, on rank 0 or in another Python | `pip install landlab`; a raster with D8 routing, base level on the edges or the ends; deposition with `StreamPower(G > 0)` |
 
 `underworld3.coupling.surface.available_backends()` says which are installed;
 asking for one that is not raises an error that lists them all.
+
+## 2-D models
+
+Surface-process codes run on two-dimensional surfaces, so a 2-D model
+$(x, z)$ couples to a strip, a narrow box whose elevation depends on $x$ alone:
+
+```python
+surface = SurfaceProcess("uwsp", StripSurface((0.0, L), resolution=0.02, elevation=lambda x: h0(x)), ...)
+coupler = SurfaceCoupler(mesh2d, v, surface, feedback=StickyAir(...))
+```
+
+The strip moves with $(v_x, 0, v_z)$. Its base level is its two ends
+(`base_level="ends"`, which a `BoxSurface` also takes) and its long sides are
+closed. The 2-D model receives the strip averaged across its width, as
+underworld2 coupled Badlands. Every backend and every feedback works this way.
+
+## Output and restarts
+
+`coupler.write_timestep(name, index, outputPath)`, called with the arguments
+given to `mesh.write_timestep`, writes `name.surface.<index>.h5` and `.xdmf`:
+the surface draped at its elevation, with the elevation, the mean velocity and
+uplift rate of the last interval, the change the surface processes made over
+that interval and since the start, and what the backend records (its
+discharge, and erosion and deposition rates where it has them). Open it in
+ParaView beside the mesh's own files; with reference quantities it is in the
+same units.
+
+`model.save_state(file=...)` saves the coupler and its surface model with the
+rest of the model, and `model.load_state(...)` in a new run, after building the
+same objects in the same order, carries on as if the run had not stopped.
+uwsp and goSPL can be restarted; an ALE run cannot yet.
 
 ## Running
 
@@ -41,6 +73,7 @@ python Ex_Surface_Coupling_Box.py                          # uwsp, sticky air, a
 python Ex_Surface_Coupling_Box.py -uw_quick                # coarse two-step check, seconds
 python Ex_Surface_Coupling_Box.py -uw_backend fastscape -uw_placement remote
 mpiexec -n 4 python Ex_Surface_Coupling_Box.py -uw_feedback ale
+python Ex_Surface_Coupling_2D.py -uw_backend gospl          # output in output_strip/
 ```
 
 In a notebook, edit `BACKEND`, `PLACEMENT`, `FEEDBACK` and `QUICK` at the top
