@@ -22,14 +22,15 @@ for step in range(n_steps):
 |---|---|
 | `Ex_Surface_Coupling_Box.py` | A buoyant body lifts the top of a 3-D Stokes box; the dome is eroded by stream power and hillslope creep. Sticky-air feedback by default, ALE with `-uw_feedback ale`. Prints the budget of every coupling interval. |
 | `Ex_Surface_Coupling_2D.py` | The same dome in a 2-D section $(x, z)$, coupled to a strip. Writes the Stokes fields and the surface side by side after every interval. |
+| `Ex_Surface_Coupling_goSPL.py` | The 3-D dome with goSPL, with figures of the surface, the river network and a section, ParaView output and a checkpoint to restart from (`-uw_restart`). |
 
 ## Backends
 
 | Name | Code | Runs | Notes |
 |---|---|---|---|
-| `uwsp` | uwsp (Quagmire flow routing on underworld3) | partitioned over the ranks | put the uwsp repository on `PYTHONPATH` |
+| `uwsp` | uwsp (Quagmire flow routing on underworld3) | partitioned over the ranks | `pip install --no-deps` a clone of github.com/NengLu/uwsp |
 | `fastscape` | fastscapelib | serial, on rank 0 or in another Python (`placement="remote"`) | `pip install fastscapelib`; no deposition (`StreamPower(G=0)`) |
-| `gospl` | goSPL | partitioned over the ranks | |
+| `gospl` | goSPL | partitioned over the ranks | the goSPL fork with the coupling patches: branch `uw3-coupling` of github.com/jcgraciosa/gospl, built as its `UW3_COUPLING.md` says |
 | `landlab` | Landlab | serial, on rank 0 or in another Python | `pip install landlab`; a raster with D8 routing, base level on the edges or the ends; deposition with `StreamPower(G > 0)` |
 
 `underworld3.coupling.surface.available_backends()` says which are installed;
@@ -74,6 +75,7 @@ python Ex_Surface_Coupling_Box.py -uw_quick                # coarse two-step che
 python Ex_Surface_Coupling_Box.py -uw_backend fastscape -uw_placement remote
 mpiexec -n 4 python Ex_Surface_Coupling_Box.py -uw_feedback ale
 python Ex_Surface_Coupling_2D.py -uw_backend gospl          # output in output_strip/
+mpiexec -n 2 python Ex_Surface_Coupling_goSPL.py           # figures and output in output_gospl/
 ```
 
 In a notebook, edit `BACKEND`, `PLACEMENT`, `FEEDBACK` and `QUICK` at the top
