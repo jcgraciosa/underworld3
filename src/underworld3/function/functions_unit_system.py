@@ -25,9 +25,11 @@ This clean separation ensures:
 - Single source of truth for unit handling logic
 """
 
+import collections
 import warnings
 
 import numpy as np
+import sympy
 import underworld3 as uw
 
 
@@ -53,6 +55,16 @@ def _validate_coords_not_sequence(coords):
             "np.asarray(coords, dtype=float) for plain model-unit numbers, "
             "or uw.non_dimensionalise(quantity) per dimensional coordinate."
         )
+
+
+def _already_dimensional(expr, scaling_is_active):
+    """Whether ``expr`` evaluates to dimensional values already, so its result
+    is labelled with its units rather than re-dimensionalised: a named
+    expression with units, with scaling off. evaluate and global_evaluate
+    decide this alike."""
+    from .expressions import UWexpression
+    return (not scaling_is_active and isinstance(expr, UWexpression)
+            and expr.has_units)
 
 
 def _evaluate_impl(
@@ -91,7 +103,7 @@ def _evaluate_impl(
 
     from ._function import evaluate_nd as _evaluate_nd
     from .unit_conversion import has_units
-    from underworld3.units import get_units
+    from underworld3.units import get_units, _evaluated_units
     from .expressions import unwrap_for_evaluate  # NEW: Use evaluate-specific unwrapper
     from .quantities import quantity, UWQuantity
     from ..utilities.unit_aware_array import UnitAwareArray
@@ -151,11 +163,7 @@ def _evaluate_impl(
     # where T_left, T_right are UWQuantity with units 'K'.
     # Without scaling: unwrap returns dimensional values (300 K) - don't re-dim
     # With scaling: unwrap returns ND values (0.3 if T_scale=1000K) - MUST re-dim
-    expr_already_dimensional = (
-        not scaling_is_active
-        and isinstance(expr, UWexpression)
-        and expr.has_units
-    )
+    expr_already_dimensional = _already_dimensional(expr, scaling_is_active)
 
     # Step 2: OPTIMIZE - Check if unwrapped form is pure sympy (no mesh data)
     # If so, use fast lambdified evaluation instead of full RBF machinery
@@ -186,7 +194,7 @@ def _evaluate_impl(
 
         # Step 3: Re-dimensionalize and wrap with units
         # GATEWAY PRINCIPLE: evaluate() ALWAYS returns dimensional values when units are known
-        result_units = get_units(expr)
+        result_units = _evaluated_units(expr)
         if result_units is not None:
             if expr_already_dimensional:
                 # Expression was built from UWQuantity arithmetic - values are ALREADY dimensional
@@ -253,6 +261,13 @@ def _evaluate_impl(
     # - Dimensionality: Tracked for re-dimensionalization
     scaling_is_active = uw.is_nondimensional_scaling_active()
     expr_unwrapped, result_dimensionality = unwrap_for_evaluate(expr, scaling_active=scaling_is_active)
+
+    # A swarm proxy the expression reads is refreshed here, on every rank
+    # together, for every mode: .sym does not refresh, and the
+    # rbf, evalf and derivative paths read the proxy before, or without, the
+    # update_lvec of the default path.
+    from underworld3.swarm import _sync_swarms_read_by
+    _sync_swarms_read_by(expr_unwrapped)
 
     # Step 2: Convert dimensional coordinates to non-dimensional [0-1] form
     # Internal mesh KDTrees are built with non-dimensional [0-1] coordinates from PETSc
@@ -324,7 +339,7 @@ def _evaluate_impl(
 
     if result_dimensionality is not None:
         # We have unit information - re-dimensionalize and wrap the result
-        result_units = get_units(expr)
+        result_units = _evaluated_units(expr)
         if result_units is not None:
             try:
                 # Re-dimensionalize: ND value → dimensional value
@@ -436,7 +451,7 @@ def _global_evaluate_impl(
     _validate_coords_not_sequence(coords)
 
     from ._function import global_evaluate_nd as _global_evaluate_nd
-    from ..units import get_units
+    from ..units import get_units, _evaluated_units
     from .quantities import quantity, UWQuantity
     from ..utilities.unit_aware_array import UnitAwareArray
     from .pure_sympy_evaluator import is_pure_sympy_expression, evaluate_pure_sympy
@@ -493,7 +508,7 @@ def _global_evaluate_impl(
         if uw.is_nondimensional_scaling_active():
             return raw_result
 
-        result_units = get_units(expr)
+        result_units = _evaluated_units(expr)
         if result_units is None:
             return raw_result
 
@@ -530,8 +545,6 @@ def _global_evaluate_impl(
     # Previously returned raw ND values when scaling was active - this was WRONG.
 
     # Step 1: Track dimensionality for re-dimensionalization (same as evaluate())
-    # Note: We pass the ORIGINAL expression to _global_evaluate_nd, not an unwrapped version,
-    # because _global_evaluate_nd expects the raw expression and handles evaluation internally.
     from .expressions import unwrap_for_evaluate
     scaling_is_active = uw.is_nondimensional_scaling_active()
     _, result_dimensionality = unwrap_for_evaluate(expr, scaling_active=scaling_is_active)
@@ -541,10 +554,17 @@ def _global_evaluate_impl(
     if not check_extrapolated:
         _refuse_points_far_outside(expr, coords_for_cython, collective=True)
 
-    # Call the original Cython implementation with all parameters
-    # Note: Pass original expr, not unwrapped - _global_evaluate_nd handles the expression directly
+    # The Cython path lambdifies the expression as given, so it goes unwrapped,
+    # as evaluate passes it: a named constant's symbol was undefined there
+    # (NameError; #1331), and a named expression's symbol printed its LaTeX
+    # name into the generated Python (SyntaxError; #1405).
+    from .expressions import unwrap
+    # the agreed refresh of any swarm proxy read, as in evaluate
+    from underworld3.swarm import _sync_swarms_read_by
+    _sync_swarms_read_by(unwrap(_as_symbolic(expr)))
+    expr_for_nd = unwrap_for_evaluate(expr, scaling_active=scaling_is_active)[0]
     raw_result = _global_evaluate_nd(
-        expr,  # Use original expression - Cython handles it
+        expr_for_nd,
         coords=coords_for_cython,
         coord_sys=coord_sys,
         other_arguments=other_arguments,
@@ -566,9 +586,17 @@ def _global_evaluate_impl(
 
     if result_dimensionality is not None:
         # We have unit information - re-dimensionalize and wrap the result
-        result_units = get_units(expr)
+        result_units = _evaluated_units(expr)
         if result_units is not None:
             try:
+                # A named expression with units is already dimensional with
+                # scaling off: it is labelled, as evaluate labels it, rather
+                # than re-dimensionalised (a dimensionless one would come back
+                # unlabelled where evaluate says dimensionless)
+                if _already_dimensional(expr, scaling_is_active):
+                    if np.isscalar(raw_result):
+                        return quantity(float(raw_result), result_units)
+                    return UnitAwareArray(raw_result, units=result_units)
                 # Re-dimensionalize: ND value → dimensional value
                 dimensional_result = uw.dimensionalise(raw_result, target_dimensionality=result_dimensionality)
                 return dimensional_result
@@ -577,7 +605,7 @@ def _global_evaluate_impl(
                 pass
 
     # Fallback: Try to get units from expression and wrap
-    result_units = get_units(expr)
+    result_units = _evaluated_units(expr)
 
     if result_units is None:
         # No units - return as-is
@@ -1024,6 +1052,247 @@ def _unit_leaves(expr):
     return sorted(unitless), sorted(dimensional)
 
 
+def _reduces_to_a_dimension(e, coordinates_are_lengths=False):
+    """True when the leaves of ``e``, reduced together, carry a physical
+    dimension (``eta1/eta0`` does not; ``eta1`` does).
+
+    Coordinates are left out by default (the mixed-units check of a product).
+    With ``coordinates_are_lengths`` they keep their length, as a function's
+    argument needs: ``x/L`` is dimensionless, ``x`` is not."""
+    from sympy.vector import BaseScalar
+    from underworld3.units import get_units
+
+    if not coordinates_are_lengths and hasattr(e, "atoms"):
+        e = e.subs({c: 1 for c in e.atoms(BaseScalar)})
+    from underworld3.function.unit_conversion import MismatchedSumError
+
+    try:
+        return _has_dimension(get_units(e))
+    except MismatchedSumError:
+        raise                   # a sum of mismatched dimensions is refused, not unread
+    except Exception:
+        # Sanctioned fallback: units inference that cannot reduce an expression
+        # does not make a refusal; it must not fire on what it cannot read.
+        return False
+
+
+# Applied functions that pass units through, or take a dimensional argument by
+# design; every other applied function needs a dimensionless argument.
+_UNIT_PASSING_FUNCTIONS = ("Abs", "Min", "Max", "Piecewise", "sign", "Heaviside",
+                           "floor", "ceiling", "re", "im", "conjugate", "DiracDelta")
+
+# Functions of a ratio: their arguments must share a dimension, not each be
+# dimensionless. atan2(y, x) is the angle of y/x, as the library's own polar,
+# cylindrical, spherical and geographic angles are built.
+_RATIO_FUNCTIONS = ("atan2",)
+
+# Verdicts of _reduces_to_a_dimension for function arguments, keyed by the
+# argument and the current value and units of every named expression reachable
+# from it, so a reassigned .sym is a new key. Bounded: least recently used out.
+_argument_dimension_cache = collections.OrderedDict()
+_ARGUMENT_DIMENSION_CACHE_SIZE = 512
+
+
+def _named_expression_state(e):
+    """The current value and units of every named expression reachable from
+    ``e``, in a fixed order: what the units of ``e`` depend on besides ``e``."""
+    import sympy
+    from .expressions import UWexpression
+
+    state, seen, stack = [], set(), [e]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, UWexpression):
+            if id(x) in seen:
+                continue
+            seen.add(id(x))
+            value = x.sym
+            try:
+                hash(value)
+            except TypeError:
+                value = str(value)          # a mutable Matrix: compared by its text
+            # its units follow from its value (a transparent container), so the
+            # value alone is the key; formatting units per call was the cost
+            state.append((id(x), value))
+            stack.append(x.sym)
+            continue
+        if isinstance(x, sympy.MatrixBase):
+            stack.extend(list(x))
+            continue
+        if hasattr(x, "atoms"):
+            stack.extend(a for a in x.atoms(sympy.Symbol) if isinstance(a, UWexpression))
+    return tuple(state)
+
+
+def _argument_has_a_dimension(arg):
+    """``_reduces_to_a_dimension(arg, coordinates_are_lengths=True)``, cached on
+    the argument and the current state of the named expressions in it."""
+    try:
+        key = (arg, _named_expression_state(arg))
+        hash(key)
+    except TypeError:
+        return _reduces_to_a_dimension(arg, coordinates_are_lengths=True)
+    cache = _argument_dimension_cache
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    verdict = _reduces_to_a_dimension(arg, coordinates_are_lengths=True)
+    cache[key] = verdict
+    if len(cache) > _ARGUMENT_DIMENSION_CACHE_SIZE:
+        cache.popitem(last=False)
+    return verdict
+
+
+_expression_verdict_cache = collections.OrderedDict()
+
+
+def _dimensional_function_argument(expr):
+    """``_find_dimensional_function_argument``, cached on the expression and
+    the current value and units of every named expression in it: a repeat with
+    nothing reassigned (every solve of a time loop) is one walk and a lookup."""
+    symbolic = _as_symbolic(expr)
+    try:
+        key = (symbolic, _named_expression_state(symbolic))
+        hash(key)
+    except TypeError:
+        return _find_dimensional_function_argument(symbolic)
+    cache = _expression_verdict_cache
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    verdict = _find_dimensional_function_argument(symbolic)
+    cache[key] = verdict
+    if len(cache) > _ARGUMENT_DIMENSION_CACHE_SIZE:
+        cache.popitem(last=False)
+    return verdict
+
+
+def _find_dimensional_function_argument(expr):
+    """The first applied function whose argument, or power whose exponent,
+    carries a dimension once its leaves are reduced together (coordinates as
+    lengths); ``(name, argument)`` or None. For a power the second item is the
+    whole power, whose exponent is the argument.
+
+    By rule, not by list: every applied sympy function (exp, log, the
+    trigonometric, hyperbolic and inverse functions, erf, erfc, …) needs a
+    dimensionless argument, except the few in ``_UNIT_PASSING_FUNCTIONS`` and a
+    mesh or swarm variable's own function. A function of a ratio
+    (``_RATIO_FUNCTIONS``) needs its arguments to share a dimension.
+    ``exp(eta1)`` and ``sin(x)`` have no meaning; ``exp(eta1/eta0)``,
+    ``exp(-E/(R*T0))``, ``sin(pi*x/W)`` and ``atan2(y, x)`` do. Named
+    expressions are walked into, each once, on every call: their values can be
+    reassigned. The units reduction of each argument is cached on the current
+    values (``_argument_has_a_dimension``), and so is the whole verdict
+    (``_dimensional_function_argument``).
+    """
+    import sympy
+    from .expressions import UWexpression
+
+    def needs_dimensionless(f):
+        cls = type(f)
+        return (isinstance(f, sympy.Function) and not hasattr(cls, "meshvar")
+                and cls.__name__ not in _UNIT_PASSING_FUNCTIONS
+                and not isinstance(f, sympy.Derivative))
+
+    from underworld3.function.unit_conversion import MismatchedSumError
+    from underworld3.units import get_units
+
+    # A sum of terms of different dimensions anywhere in the expression, outside
+    # a function too (a viscosity eta0 + T): refused where the expression is set
+    # or solved, as at evaluate.
+    top = _as_symbolic(expr)
+    for element in (list(top) if isinstance(top, sympy.MatrixBase) else [top]):
+        try:
+            get_units(element)
+        except MismatchedSumError as mismatch:
+            return ("a sum", str(mismatch))
+
+    seen = set()
+    stack = [top]
+    while stack:
+        e = stack.pop()
+        if isinstance(e, UWexpression):
+            if id(e) in seen:
+                continue
+            seen.add(id(e))
+            stack.append(e.sym)
+            continue
+        if isinstance(e, sympy.MatrixBase):
+            stack.extend(list(e))
+            continue
+        if not isinstance(e, sympy.Basic):
+            continue
+        if type(e).__name__ in _RATIO_FUNCTIONS and len(e.args) == 2:
+            if _argument_has_a_dimension(e.args[0] / e.args[1]):
+                return (type(e).__name__, e.args[0] / e.args[1])
+        elif needs_dimensionless(e):
+            for arg in e.args:
+                if _argument_has_a_dimension(arg):
+                    return (type(e).__name__, arg)
+        elif isinstance(e, sympy.Pow) and _argument_has_a_dimension(e.exp):
+            return ("a power with exponent", e)     # the whole power: its base names the fix
+        if hasattr(type(e), "meshvar"):
+            continue            # a field's own function: its arguments are coordinates
+        stack.extend(e.args)
+        stack.extend(a for a in e.atoms(sympy.Symbol) if isinstance(a, UWexpression))
+    return None
+
+
+def _free_coordinates(e):
+    """The coordinates in ``e`` outside any mesh or swarm variable's own
+    function (whose arguments are coordinates whatever the field holds)."""
+    import sympy
+    from sympy.vector import BaseScalar
+
+    found, stack = set(), [e]
+    while stack:
+        x = stack.pop()
+        if isinstance(x, BaseScalar):
+            found.add(str(x))
+            continue
+        if not isinstance(x, sympy.Basic) or hasattr(type(x), "meshvar"):
+            continue
+        if isinstance(x, sympy.Derivative) and hasattr(type(x.expr), "meshvar"):
+            continue
+        stack.extend(x.args)
+    return sorted(found)
+
+
+def _refuse_dimensional_function_argument(expr, where="evaluate"):
+    """Raise when ``expr`` applies a function to a dimensional argument (see
+    ``_dimensional_function_argument``), in a model with reference quantities,
+    outside library work."""
+    if _internal_resampling_depth or not uw.get_default_model().has_units():
+        return
+    bad = _dimensional_function_argument(expr)
+    if bad is None:
+        return
+    name, argument = bad
+    if name == "a sum":
+        raise ValueError(f"{where}: {argument}")
+    power = name == "a power with exponent"
+    base = None
+    if power:
+        base, argument = argument.base, argument.exp
+    coords = _free_coordinates(argument)
+    if coords:
+        # A coordinate carries length in a units model (ruling, 2026-11-19):
+        # show the fix, divided by a length.
+        shown = (f"{base}**(... {coords[0]}/W ...)" if power
+                 else f"{name}(... {coords[0]}/W ...)")
+        fix = (f"The coordinate {', '.join(coords)} is a length here. Divide it by "
+               f"one: write {shown} with W a length, e.g. "
+               "W = uw.expression(\"W\", uw.quantity(1000, \"km\"), \"width\").")
+    else:
+        fix = ("Divide by a reference of the same dimension (T/T0, eta1/eta0, "
+               "E/(R*T0)).")
+    what = "a power whose exponent is" if power else f"{name} of"
+    raise ValueError(
+        f"{where}: {what} {str(argument)[:120]}, which carries units once its "
+        "leaves are reduced together, in a model with reference quantities. A "
+        "function like exp, log or sin, or the exponent of a power, needs a "
+        f"dimensionless argument. {fix}")
+
 def _mixed_product(expr):
     """The first product (or sum) in ``expr`` that puts a field without units
     beside factors whose COMBINED dimension is not dimensionless, or None.
@@ -1048,14 +1317,7 @@ def _mixed_product(expr):
             unitless_cache[key] = bool(_unit_leaves(e)[0])
         return unitless_cache[key]
 
-    def dimensional(e):
-        e = e.subs({c: 1 for c in e.atoms(BaseScalar)}) if hasattr(e, "atoms") else e
-        try:
-            return _has_dimension(get_units(e))
-        except Exception:
-            # Sanctioned fallback: units inference that cannot reduce a factor
-            # does not make a mix; the refusal must not fire on what it cannot read.
-            return False
+    dimensional = _reduces_to_a_dimension
 
     seen = set()
     stack = [_as_symbolic(expr)]
@@ -1137,6 +1399,7 @@ def _refuse_mixed_unit_leaves(expr):
     if _internal_resampling_depth or not uw.get_default_model().has_units():
         return
     _refuse_unset_dimensional_defaults([_as_symbolic(expr)])
+    _refuse_dimensional_function_argument(expr)
     unitless, dimensional = _unit_leaves(expr)
     if not (unitless and dimensional):
         return
@@ -1172,7 +1435,7 @@ def _refuse_non_finite_points(expr, coords_nd):
     from .expressions import mesh_vars_in_expression, unwrap
 
     # Unwrapped, so a field inside a named expression is seen too.
-    if mesh_vars_in_expression(unwrap(_as_symbolic(expr)))[0] is None:
+    if mesh_vars_in_expression(sympy.sympify(unwrap(_as_symbolic(expr))))[0] is None:
         return
     n_bad, n_all = 0, 0
     if coords_nd is not None:
@@ -1220,7 +1483,7 @@ def _refuse_points_far_outside(expr, coords_nd, collective):
         return
     from .expressions import unwrap
     # Unwrapped, so a field inside a named expression is seen too.
-    mesh = mesh_vars_in_expression(unwrap(_as_symbolic(expr)))[0]
+    mesh = mesh_vars_in_expression(sympy.sympify(unwrap(_as_symbolic(expr))))[0]
     if mesh is None:
         return
     nodes = np.asarray(mesh._coords, dtype=np.float64).reshape(-1, mesh.cdim)
@@ -1262,6 +1525,7 @@ def _refuse_points_far_outside(expr, coords_nd, collective):
         "mask instead of this error (#786)."
     )
 
+
 def evaluate(
     expr,
     coords,
@@ -1286,6 +1550,17 @@ def evaluate(
     automatically. With the default ``monotone=False`` the result is
     bit-identical to the historical ``evaluate``.
 
+    .. note::
+       The answer is rank-local (below), but the call is collective: every
+       rank makes it, together, when the expression reads mesh data in the
+       default mode, and in every mode (``rbf=True`` and ``evalf=True``
+       included) when it reads a swarm variable. A swarm variable's proxy is
+       refreshed here, agreed over the ranks, and a migration that was
+       pending runs first (see ``docs/developer/subsystems/data-access.md``).
+       A proxy that can never be refreshed and is behind its particles (its
+       swarm, or its swarm variable, garbage collected) is refused here, on
+       every rank together (#1398).
+
     .. warning::
        **This is RANK-LOCAL.** It answers from this rank's portion of the
        mesh. In serial that is the whole mesh. In parallel, a point owned by
@@ -1300,6 +1575,9 @@ def evaluate(
        Use :func:`global_evaluate` for points that may be owned elsewhere. A
        parallel call that extrapolates any point now emits a
        ``RuntimeWarning`` naming the count.
+
+       On a rank that holds no cells there is nothing to extrapolate from:
+       its points are returned as NaN, not as a value (and still warned).
 
     Parameters
     ----------
@@ -1335,6 +1613,15 @@ def evaluate(
         derivative terms, direct evaluation otherwise (DMInterp + RBF).
         ``"fast"`` — Clement gradient (no solve), RBF everywhere.
         ``"projection"`` — always L2 projection (a solve).
+
+        A derivative of a mesh variable (``T.sym.diff(x)``, a gradient or
+        strain rate) is not the element gradient at the point. It is first
+        recovered as a nodal field, by an L2 projection in ``"default"`` and
+        ``"projection"`` modes (smoothed by ``smoothing``) or by a Clement
+        average of the cell gradients around each node in ``"fast"`` mode, and
+        that nodal field is interpolated to the points. Near a steep gradient
+        or a boundary it can differ from the gradient of the element that
+        holds the point.
     data_layout : callable, optional
         Data layout specification (default: None).
     check_extrapolated : bool, optional
@@ -1444,6 +1731,11 @@ def global_evaluate(
     :func:`evaluate` for the full parameter documentation. With the
     default ``monotone=False`` this is bit-identical to the historical
     ``global_evaluate``.
+
+    A derivative of a mesh variable is evaluated as :func:`evaluate` does it:
+    from a recovered nodal field (an L2 projection, or a Clement average of
+    cell gradients in ``"fast"`` mode) interpolated to the points, not the
+    element gradient at the point.
 
     Parameters
     ----------

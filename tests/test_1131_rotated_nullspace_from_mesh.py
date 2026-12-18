@@ -46,7 +46,7 @@ from mpi4py import MPI
 from petsc4py import PETSc
 
 import underworld3 as uw
-from _units_helpers import model_units
+from _units_helpers import model_length, model_units
 from underworld3.adjoint import misfit_duals
 from underworld3.utilities import custom_mg, rotated_bc
 
@@ -548,7 +548,7 @@ def test_a_units_model_shell_solves_with_its_declared_modes(velocity_units):
     # units model, on which np.zeros_like raised TypeError in 3-D (rotated_bc.py:3023 on
     # development eddab707); they are built from coords_nd now. With a velocity that
     # carries units they were then written through its .array, which refuses a plain
-    # array ("Cannot assign plain array", hyperion on d992064d)
+    # array ("Cannot assign plain array", a Linux workstation on d992064d)
     uw.reset_default_model()
     uw.get_default_model().set_reference_quantities(
         length=uw.quantity(1000, "km"), viscosity=uw.quantity(1e21, "Pa*s"),
@@ -583,7 +583,7 @@ def test_a_units_model_shell_solves_with_its_declared_modes(velocity_units):
 def test_a_given_normal_is_tested_not_exempt():
     # a circular wall with a given normal that is not radial: the rotation is not
     # tangent to it, so it must take the constraint test and fail it. Exempted, the
-    # solve diverged to a v_rms of 2e7 (hyperion, on c6c2668a)
+    # solve diverged to a v_rms of 2e7 (a Linux workstation, on c6c2668a)
     mesh, v, stokes = _annulus_stokes("1131n")
     x, y = mesh.X
     r = sympy.sqrt(x ** 2 + y ** 2)
@@ -672,7 +672,7 @@ def test_the_declaration_is_part_of_the_cached_geometry_and_the_adjoint_record()
 
 def test_a_wall_is_read_from_its_facets_not_every_point_its_label_holds():
     # a label can hold points off the wall: Linux's gmsh labels interior vertices
-    # SegmentedSphericalShell's "Upper" directly (r down to 0.62; hyperion), while the
+    # SegmentedSphericalShell's "Upper" directly (r down to 0.62; a Linux workstation), while the
     # labelled facets lie on the sphere. Label an interior vertex by hand, so the case
     # is the same on every host
     mesh, v, stokes = _annulus_stokes("1131l")
@@ -708,7 +708,8 @@ def test_an_undeclared_box_in_a_units_model_offers_the_cartesian_rotations():
         stokes.constitutive_model = uw.constitutive_models.ViscousFlowModel
         stokes.constitutive_model.Parameters.shear_viscosity_0 = model_units(1.0, "Pa*s")
         x, y, z = mesh.X
-        stokes.bodyforce = sympy.Matrix([[0, 0, sympy.sin(sympy.pi * x) * sympy.sin(sympy.pi * y)]])
+        L = model_length()
+        stokes.bodyforce = sympy.Matrix([[0, 0, sympy.sin(sympy.pi * x / L) * sympy.sin(sympy.pi * y / L)]])
         for wall in ("Bottom", "Top", "Right", "Left", "Front", "Back"):
             stokes.add_rotated_freeslip_bc(0, wall)
         stokes.petsc_use_pressure_nullspace = True

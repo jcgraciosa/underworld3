@@ -1,7 +1,7 @@
 ---
 name: boundary-condition-rulings
 description: Which boundary treatment to use in Underworld3 and why — rotated strong free-slip over Nitsche or penalty, Nitsche only for a condition that must evolve, natural tractions, essential data as controls in an adjoint, what happens at corners, and the mesh-side traps that leave a condition silently empty. Read with the class-level view of a solver, which lists the mechanisms it accepts.
-families: [Stokes, Stokes_Constrained, VE_Stokes, NavierStokes, Poisson, Diffusion, AdvDiffusion, SteadyStateDarcy, TransientDarcy, Richards]
+families: [Stokes, Stokes_Constrained, VE_Stokes, NavierStokes, Poisson, Diffusion, AdvDiffusion, SteadyStateDarcy, TransientDarcy, Richards, Elasticity]
 kind: guide
 ---
 
@@ -45,7 +45,22 @@ Governing document: [rotated free-slip](../subsystems/rotated-freeslip.md).
 
 A hard rotated constraint cannot morph. A condition that changes character
 in time, a Dirichlet-to-Neumann ramp or a traction that switches on, is a
-Nitsche condition (`add_nitsche_bc`). Two rulings come with it:
+Nitsche condition (`add_nitsche_bc`). These rulings come with it:
+
+- The condition's traction and penalty read the constitutive model when
+  the solver builds its kernels, not when `add_nitsche_bc` is called. A
+  viscoelastic model is elastic only once a solve sets its step, so a
+  condition added before that now carries the elastic stress and its
+  history, as the volume does. Before #1391 it kept the viscous stress: on
+  an 8 x 8 box with a body force it was 29-80 % off rotated free slip after
+  one step. The traction is the model's flux only; a grad-div penalty or a
+  DEVSS term in the volume flux is not in it.
+- A transversely isotropic model stays further from rotated free slip
+  than an isotropic one (about 1 % at $\eta_1/\eta_0 = 0.1$ on that box,
+  viscous or viscoelastic) and converges more slowly. The viscous one is
+  1.1e-2, 3.5e-3 and 1.0e-3 at 8, 16 and 32 cells a side, about
+  $h^{1.8}$; an isotropic viscoelastic one converges at about $h^3$. The
+  cause is not settled (that part of #1391 is open).
 
 - The penalty scale must be recalibrated whenever the cell size is
   redefined (#734). A value of 10 was a cliff, a hundred times worse than
@@ -62,7 +77,15 @@ Nitsche condition (`add_nitsche_bc`). Two rulings come with it:
 
 ## Natural conditions: tractions and fluxes
 
-`add_natural_bc(value, boundary)` is a facet load. `mesh.Gamma` in the
+`add_natural_bc(value, boundary)` is a facet load. The value is the boundary term
+of the residual, $-F_1\cdot\hat{\mathbf n}$ with $\hat{\mathbf n}$ outward. On a vector
+solver whose flux is the stress (Stokes, Elasticity) that is **minus the traction**,
+$-\boldsymbol\sigma\cdot\hat{\mathbf n}$: a pressure $p$ on a boundary is `p * n`. On the
+generic vector solver and the projections it is $-F_1\cdot\hat{\mathbf n}$ of whatever
+flux they are given. Measured on Lamé's cylinder, and pinned for the vector
+solvers by the traction patch tests in `tests/test_1401_elasticity_static.py` and
+for Stokes by `tests/test_1393_compressible_saddle_point_tangent.py`.
+`mesh.Gamma` in the
 expression resolves to the facet normal: exact per quadrature point on an
 external boundary, the declared analytic normal on an internal one, where
 PETSc's normal is orientation-ambiguous (#327). A parameter in a natural
