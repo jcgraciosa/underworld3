@@ -87,7 +87,7 @@ def test_disk_restore_gives_every_rank_its_own_state(tmp_path):
     verdicts = uw.mpi.comm.allgather((
         bool(np.array_equal(mine.state.values, _rank_values())),
         mine.state.clock == 2.5,
-        # rank 0's copy, on every rank, as before
+        # a shared state: rank 0's copy, on every rank
         bool(np.array_equal(shared.state.values, np.arange(3, dtype=float))),
     ))
     assert set(verdicts) == {(True, True, True)}, verdicts

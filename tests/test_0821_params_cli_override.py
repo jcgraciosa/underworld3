@@ -111,9 +111,7 @@ def test_a_positive_value_still_reaches_the_parameter():
     ([], False),
 ], ids=["bare", "false", "true", "absent"])
 def test_a_bare_flag_sets_a_boolean_param(argv, expected):
-    """``-uw_flag`` with no value sets a ``uw.Param(False)``, as it already did a
-    plain ``False`` default: the Param path read the empty value and fell back to
-    the default."""
+    """``-uw_flag`` with no value sets a ``uw.Param(False)`` to True, as it does a plain ``False`` default."""
     saved = sys.argv
     try:
         _clear("uw_flag_bare")
