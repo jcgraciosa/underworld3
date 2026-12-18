@@ -26,7 +26,7 @@ def _check_routing(receivers, n, multiple_flow):
     """Refuse a ``StreamPower`` routing that fastscapelib does not have.
 
     fastscapelib routes to the steepest neighbour, or to every lower neighbour;
-    it cannot share the water among the ``k`` steepest, as uwsp and goSPL do.
+    it cannot share the water among the ``k`` steepest, as quagmire3 and goSPL do.
     """
     if int(receivers) != receivers or receivers < 1:
         raise ValueError(f"StreamPower.receivers must be a positive integer, got {receivers!r}")
@@ -137,7 +137,7 @@ class FastscapeEngine(SurfaceEngine):
         if rivers:
             if rivers.get("G", 0.0) > 0.0:
                 raise NotImplementedError("fastscapelib 0.3 has no deposition: StreamPower(G > 0) is not "
-                                          "available with the 'fastscape' backend; use 'uwsp' or 'gospl'")
+                                          "available with the 'fastscape' backend; use 'quagmire3' or 'gospl'")
             self._m = float(rivers.get("m", 0.5))
             self._n = float(rivers.get("n", 1.0))
             _check_routing(rivers.get("receivers", 1), self._n, multiple_flow)

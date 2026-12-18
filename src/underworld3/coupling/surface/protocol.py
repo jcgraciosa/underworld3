@@ -284,10 +284,11 @@ class MeshSurface(SurfaceModel):
     r"""A surface model whose topography is a P1 variable on an underworld3 surface mesh.
 
     The surface mesh is partitioned over the ranks ("distributed" placement).
-    The nodes are the vertices of ``mesh.topology``: owned nodes are those this
+    The nodes are the vertices of :attr:`topology`: owned nodes are those this
     rank owns, and the transfer layout is every vertex of this rank's part of
     the mesh, ghosts included, which are also the rows of the variable's
-    ``array``. Subclasses provide the processes (:meth:`_run_processes`).
+    ``array``. Subclasses provide the vertex graph (:attr:`topology`) and the
+    processes (:meth:`_run_processes`).
 
     Parameters
     ----------
@@ -310,17 +311,25 @@ class MeshSurface(SurfaceModel):
         self.datum = float(datum)
         self.base_level_boundaries = tuple(base_level)
         self._ghost_vectors = None
-        # the first read of the area is collective: do it here, where every rank is
-        self.topology.lumped_area
+        # Collective, so read here, where every rank is; and once: a surface cut from the
+        # tectonic mesh moves with it under ALE, while volumes are per area of the surface as built.
+        topology = self.topology
+        self._area = np.array(topology.lumped_area[topology.owned])
 
     @property
+    @abc.abstractmethod
     def topology(self):
-        """``mesh.topology`` of the surface mesh."""
-        return self.mesh.topology
+        """The vertex graph of the surface mesh, without overlap (collective).
+
+        It has ``coords``, ``owned``, ``cells``, ``lumped_area``, ``dm`` and
+        ``boundary_vertices(*labels)``, as quagmire3's ``mesh_topology(mesh)``.
+        """
 
     def node_coordinates(self):
         topology = self.topology
-        return topology.coords[topology.owned]
+        coords = topology.coords[topology.owned]
+        # the top of a 3-D box cut from its mesh has nodes (x, y, z)
+        return coords[:, :2] if self.geometry == "box" else coords
 
     def elevation(self):
         return self._height() + self.datum
@@ -343,8 +352,7 @@ class MeshSurface(SurfaceModel):
         self.height.array[:, 0, 0] = values
 
     def node_area(self):
-        topology = self.topology
-        return topology.lumped_area[topology.owned]
+        return self._area.copy()
 
     def fixed_nodes(self):
         topology = self.topology

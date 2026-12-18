@@ -1,11 +1,11 @@
 r"""A coupled run restarts from ``model.save_state(file=...)`` as if it had not stopped.
 
-A sticky-air box with a prescribed velocity is coupled to uwsp and to goSPL,
+A sticky-air box with a prescribed velocity is coupled to quagmire3 and to goSPL,
 two tectonic steps per interval. One run takes five steps. Another takes three,
 saves the model and stops, mid-interval; a new process builds the same objects,
 loads the file and takes the last two. Both end with the same surface, particle
-materials and coupler record, on 1 and on 2 ranks: goSPL to round-off, uwsp to
-1e-13 (2026-12-02), as its flow solves start from their last solution, which is
+materials and coupler record, on 1 and on 2 ranks: goSPL to round-off, quagmire3 to
+1e-13 (2026-12-02; the test allows 1e-11), as its flow solves start from their last solution, which is
 not saved. The coupler's output fields agree too.
 
 An in-memory snapshot (``model.save_state()``) takes a step back. An ALE run
@@ -34,7 +34,7 @@ pytestmark = [pytest.mark.level_2, pytest.mark.tier_c]
 EXTENT = (0.0, 2.0, 0.0, 1.0)
 TOP = 0.5
 STEPS, SAVED_AFTER, DT = 5, 3, 0.05
-TOLERANCE = {"uwsp": 1.0e-11, "gospl": 1.0e-12}
+TOLERANCE = {"quagmire3": 1.0e-11, "gospl": 1.0e-12}
 
 
 def _elevation(points):
@@ -51,7 +51,7 @@ def _velocity(points):
 def _build_ale(top=TOP):
     mesh = uw.meshing.UnstructuredSimplexBox(minCoords=(0.0, 0.0, 0.0), maxCoords=(EXTENT[1], EXTENT[3], top),
                                              cellSize=0.25)
-    surface = SurfaceProcess("uwsp", BoxSurface(EXTENT, 0.1, elevation=_elevation), rivers=StreamPower(K=0.5))
+    surface = SurfaceProcess("quagmire3", BoxSurface(EXTENT, 0.1, elevation=_elevation), rivers=StreamPower(K=0.5))
     return SurfaceCoupler(mesh, _velocity, surface, every=2, feedback=ALE())
 
 
@@ -138,7 +138,7 @@ def _launch(backend, mode, ranks, directory):
 @pytest.mark.skipif(not Path(sys.executable).with_name("mpiexec").exists(),
                     reason="needs mpiexec beside the Python interpreter")
 @pytest.mark.parametrize("ranks", [1, 2])
-@pytest.mark.parametrize("backend", ["uwsp", "gospl"])
+@pytest.mark.parametrize("backend", ["quagmire3", "gospl"])
 def test_a_restarted_run_ends_where_an_uninterrupted_one_does(backend, ranks, tmp_path):
     ok, reason = available_backends().get(backend, (False, f"{backend} is not a backend"))
     if not ok:
@@ -168,8 +168,8 @@ def _written(path, name):
         return handle["fields"][name][...]
 
 
-def _uwsp_or_skip():
-    ok, reason = available_backends()["uwsp"]
+def _quagmire3_or_skip():
+    ok, reason = available_backends()["quagmire3"]
     if not ok:
         pytest.skip(reason)
 
@@ -178,15 +178,15 @@ def _uwsp_or_skip():
 @pytest.mark.skipif(not Path(sys.executable).with_name("mpiexec").exists(),
                     reason="needs mpiexec beside the Python interpreter")
 def test_a_file_cannot_restart_an_ale_run_and_says_so_on_every_rank(tmp_path):
-    _uwsp_or_skip()
+    _quagmire3_or_skip()
     for mode in ("stopped", "continued"):
         _launch("ale", mode, 2, tmp_path)
     assert np.load(tmp_path / "ale.npz")["refused"].tolist() == [True, True]
 
 
 def test_an_in_memory_restore_takes_a_step_back():
-    _uwsp_or_skip()
-    coupler, material = _build("uwsp", None)
+    _quagmire3_or_skip()
+    coupler, material = _build("quagmire3", None)
     model = uw.get_default_model()
     coupler.step(DT)
     token = model.save_state()
@@ -198,14 +198,9 @@ def test_an_in_memory_restore_takes_a_step_back():
     for _ in range(2):
         coupler.step(DT)
     again = _record(coupler, material)
-    assert np.abs(first["h"] - again["h"]).max() < TOLERANCE["uwsp"]
+    assert np.abs(first["h"] - again["h"]).max() < TOLERANCE["quagmire3"]
     assert np.array_equal(first["counts"], again["counts"])
     assert np.array_equal(first["record_times"], again["record_times"])
-
-
-def _max():
-    from mpi4py import MPI
-    return MPI.MAX
 
 
 if __name__ == "__main__":

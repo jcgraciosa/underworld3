@@ -226,7 +226,7 @@ def _serve_client(connection, engine_name):
         try:
             request = _receive(connection)
         except (EOFError, OSError):
-            break
+            break  # the client disconnected: serving ends
         try:
             engine, result = _handle(engine_name, engine, request)
             reply = _pack({"result": result})
@@ -237,7 +237,7 @@ def _serve_client(connection, engine_name):
         try:
             _send(connection, reply)
         except OSError:
-            break
+            break  # the client is gone: serving ends
     # an engine named by path need not subclass SurfaceEngine, so close() is optional
     if engine is not None and hasattr(engine, "close"):
         engine.close()

@@ -32,7 +32,7 @@ def SurfaceProcess(backend, surface, rivers=None, hillslope=None, rain=1.0, **op
     Parameters
     ----------
     backend : str
-        ``"uwsp"``, ``"gospl"``, ``"fastscape"`` or ``"landlab"`` (any case);
+        ``"quagmire3"``, ``"gospl"``, ``"fastscape"`` or ``"landlab"`` (any case);
         :func:`~.backends.available_backends` says which are installed.
     surface : BoxSurface or SphereSurface
         The surface and its initial elevation.

@@ -50,7 +50,7 @@ def triangle_areas(points, cells):
 
 
 def lumped_area(points, cells):
-    r"""Lumped P1 nodal area :math:`A_i = \sum_{c \ni i} |c| / 3` (as uwsp's ``nodal_area``)."""
+    r"""Lumped P1 nodal area :math:`A_i = \sum_{c \ni i} |c| / 3` (as Quagmire's ``nodal_area``)."""
     share = triangle_areas(points, cells) / 3.0
     return sum(np.bincount(cells[:, k], weights=share, minlength=points.shape[0]) for k in range(3))
 

@@ -15,7 +15,7 @@ import importlib
 
 #: backend name -> module in this package
 BACKENDS = {
-    "uwsp": "uwsp",
+    "quagmire3": "quagmire3",
     "gospl": "gospl",
     "fastscape": "fastscape",
     "landlab": "landlab",

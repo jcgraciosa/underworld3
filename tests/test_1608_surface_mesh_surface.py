@@ -1,4 +1,4 @@
-r"""``MeshSurface``: a surface model on an underworld3 surface mesh, built on ``mesh.topology``.
+r"""``MeshSurface``: a surface model on an underworld3 surface mesh, on quagmire3's ``mesh_topology``.
 
 On a rectangle of triangles and one of quadrilaterals, with no processes:
 
@@ -7,7 +7,7 @@ On a rectangle of triangles and one of quadrilaterals, with no processes:
 * the transfer layout holds every local vertex, ghosts filled by their owners;
 * ``elevation_at`` and ``move`` are exact for a linear elevation (P1).
 
-The file also runs on 2 ranks (``scripts/test.sh``), where the ghosts are real.
+The assertions also hold under ``mpirun``, where the ghosts are real.
 """
 
 import numpy as np
@@ -15,6 +15,8 @@ import pytest
 
 import underworld3 as uw
 from underworld3.coupling.surface import MeshSurface
+
+quagmire3 = pytest.importorskip("quagmire3")
 
 pytestmark = [pytest.mark.level_2, pytest.mark.tier_c]
 
@@ -36,6 +38,10 @@ def _linear(points):
 
 
 class _Flat(MeshSurface):
+    @property
+    def topology(self):
+        return quagmire3.mesh_topology(self.mesh)
+
     def _run_processes(self, dt):
         return {}
 

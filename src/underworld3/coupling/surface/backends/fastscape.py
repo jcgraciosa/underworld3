@@ -51,7 +51,7 @@ def _check(surface, rivers, hillslope, rain, jitter, multiple_flow):
             raise TypeError(f"fastscape's fluvial process is StreamPower, got {type(rivers).__name__}")
         if rivers.G > 0.0:
             raise NotImplementedError("fastscapelib 0.3 has no deposition: StreamPower(G > 0) is not "
-                                      "available with the 'fastscape' backend; use 'uwsp' or 'gospl'")
+                                      "available with the 'fastscape' backend; use 'quagmire3' or 'gospl'")
         _check_routing(rivers.receivers, rivers.n, multiple_flow)
         if rivers.K < 0.0:
             raise ValueError(f"StreamPower.K must be non-negative, got {rivers.K}")

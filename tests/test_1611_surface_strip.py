@@ -5,11 +5,9 @@ Starting from the steady state of uplift :math:`U` and creep :math:`\kappa`
 between fixed ends, :math:`h = h_e + U x (L - x) / 2\kappa`, a 2-D model that
 rises at :math:`U` keeps it: the strip stays uniform across its width, and the
 tectonic model receives that profile. A coupling that dropped the uplift, or
-let the long sides drain, would lose most of it within one decay time. Measured
-(2026-12-03), in units of the profile's amplitude: uwsp, FastScape and Landlab
-vary across the width by 3e-3 or less; uwsp and FastScape stay within 4e-3 of
-the steady state, Landlab within 2e-2 (its explicit creep split from the
-uplift); goSPL 2e-2 for both.
+let the long sides drain, would lose most of it within one decay time. Measured (2026-12-03), in
+amplitudes (width spread, distance from the steady state): quagmire3 and FastScape
+3e-3 and 4e-3; Landlab 3e-3 and 2e-2 (explicit creep split from the uplift); goSPL 2e-2.
 
 With a serial test engine, which every installation has, the feedback
 strategies work on a 2-D mesh: sticky air puts no rock above the strip and no
@@ -85,7 +83,7 @@ def test_a_2d_model_refuses_a_sphere():
 
 @pytest.mark.parametrize("backend", [pytest.param(name, marks=pytest.mark.skipif(not _STATUS[name][0],
                                                                                  reason=str(_STATUS[name][1])))
-                                     for name in ("uwsp", "fastscape", "gospl", "landlab")])
+                                     for name in ("quagmire3", "fastscape", "gospl", "landlab")])
 def test_a_rising_strip_keeps_the_steady_state_of_uplift_and_creep(backend):
     directory = None
     options = {}

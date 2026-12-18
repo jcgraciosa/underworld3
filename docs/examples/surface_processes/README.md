@@ -8,7 +8,7 @@ once, and the surface-process code that runs them is chosen by name:
 from underworld3.coupling.surface import (BoxSurface, HillslopeDiffusion, StreamPower,
                                           SurfaceCoupler, SurfaceProcess, StickyAir)
 
-surface = SurfaceProcess("uwsp", BoxSurface((0.0, 2.0, 0.0, 1.0), resolution=0.03),
+surface = SurfaceProcess("quagmire3", BoxSurface((0.0, 2.0, 0.0, 1.0), resolution=0.03),
                          rivers=StreamPower(K=0.05), hillslope=HillslopeDiffusion(kappa=2.0e-4))
 coupler = SurfaceCoupler(mesh, v, surface, feedback=StickyAir(swarm, material, air_index=1,
                                                               sediment_index=2))
@@ -28,7 +28,7 @@ for step in range(n_steps):
 
 | Name | Code | Runs | Notes |
 |---|---|---|---|
-| `uwsp` | uwsp (Quagmire flow routing on underworld3) | partitioned over the ranks | `pip install --no-deps` a clone of github.com/NengLu/uwsp |
+| `quagmire3` | quagmire3 (Quagmire flow routing on underworld3) | partitioned over the ranks | `pip install --no-deps` a clone of github.com/NengLu/uwsp (the package is in `src/`) |
 | `fastscape` | fastscapelib | serial, on rank 0 or in another Python (`placement="remote"`) | `pip install fastscapelib`; no deposition (`StreamPower(G=0)`) |
 | `gospl` | goSPL | partitioned over the ranks | the goSPL fork with the coupling patches: branch `uw3-coupling` of github.com/jcgraciosa/gospl, built as its `UW3_COUPLING.md` says |
 | `landlab` | Landlab | serial, on rank 0 or in another Python | `pip install landlab`; a raster with D8 routing, base level on the edges or the ends; deposition with `StreamPower(G > 0)` |
@@ -36,13 +36,26 @@ for step in range(n_steps):
 `underworld3.coupling.surface.available_backends()` says which are installed;
 asking for one that is not raises an error that lists them all.
 
+Each backend builds a surface mesh of its own, at the surface's `resolution`.
+quagmire3 can instead run on the top of the tectonic mesh, so that its nodes are
+the mesh's top vertices, on the same ranks; with `ALE` the top then stays on the
+surface node for node:
+
+```python
+surface = SurfaceProcess("quagmire3", BoxSurface((0.0, 2.0, 0.0, 1.0), resolution=0.1),
+                         rivers=StreamPower(K=0.05), mesh=mesh.extract_surface("Top"))
+coupler = SurfaceCoupler(mesh, v, surface, feedback=ALE())
+```
+
+Every rank must hold part of the top: quagmire3 cannot yet run where a rank holds none of it.
+
 ## 2-D models
 
 Surface-process codes run on two-dimensional surfaces, so a 2-D model
 $(x, z)$ couples to a strip, a narrow box whose elevation depends on $x$ alone:
 
 ```python
-surface = SurfaceProcess("uwsp", StripSurface((0.0, L), resolution=0.02, elevation=lambda x: h0(x)), ...)
+surface = SurfaceProcess("quagmire3", StripSurface((0.0, L), resolution=0.02, elevation=lambda x: h0(x)), ...)
 coupler = SurfaceCoupler(mesh2d, v, surface, feedback=StickyAir(...))
 ```
 
@@ -65,12 +78,12 @@ same units.
 `model.save_state(file=...)` saves the coupler and its surface model with the
 rest of the model, and `model.load_state(...)` in a new run, after building the
 same objects in the same order, carries on as if the run had not stopped.
-uwsp and goSPL can be restarted; an ALE run cannot yet.
+quagmire3 and goSPL can be restarted; an ALE run cannot yet.
 
 ## Running
 
 ```bash
-python Ex_Surface_Coupling_Box.py                          # uwsp, sticky air, a few minutes
+python Ex_Surface_Coupling_Box.py                          # quagmire3, sticky air, a few minutes
 python Ex_Surface_Coupling_Box.py -uw_quick                # coarse two-step check, seconds
 python Ex_Surface_Coupling_Box.py -uw_backend fastscape -uw_placement remote
 mpiexec -n 4 python Ex_Surface_Coupling_Box.py -uw_feedback ale

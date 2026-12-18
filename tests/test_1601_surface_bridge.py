@@ -194,7 +194,7 @@ def test_the_server_listens_privately(dummy_engine):
             assert isinstance(client.address, str)
             assert os.stat(os.path.dirname(client.address)).st_mode & 0o777 == 0o700
         else:
-            # where the platform refuses Unix sockets (this sandbox does), loopback TCP
+            # where the platform refuses Unix sockets (some sandboxes do), loopback TCP
             assert client.address[0] == "127.0.0.1" and client.address[1] > 0
         np.testing.assert_array_equal(client.elevation, np.arange(5.0))
     finally:

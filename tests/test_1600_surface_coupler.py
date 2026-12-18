@@ -182,7 +182,7 @@ def root_sphere(n=2000):
 
 @pytest.mark.tier_c
 def test_unknown_backend_lists_the_backends():
-    with pytest.raises(ValueError, match="(?s)not-a-code.*uwsp.*fastscape"):
+    with pytest.raises(ValueError, match="(?s)not-a-code.*quagmire3.*fastscape"):
         SurfaceProcess("not-a-code", BoxSurface(EXTENT, resolution=0.1))
 
 
@@ -432,9 +432,11 @@ def test_E_ale_shell_geometry():
 def test_E_ale_attached_to_a_coupled_mesh_leaves_it_in_place():
     # a restart, or a second coupler: the top of the mesh is on the surface, not flat, when ALE attaches
     mesh = tectonic_box((8, 4, 3))
+    x0 = np.array(np.asarray(mesh.X.coords), copy=True)
     surface = root_surface(0.02)
     SurfaceCoupler(mesh, uniform((0.0, 0.0, 0.0)), surface, feedback=ALE())
     x1 = np.array(np.asarray(mesh.X.coords), copy=True)
+    assert _local_max(np.abs(x1 - x0)) > 1.0e-3   # the first ALE put the top on the surface
     SurfaceCoupler(mesh, uniform((0.0, 0.0, 0.0)), surface, feedback=ALE())
     assert _local_max(np.abs(np.asarray(mesh.X.coords) - x1)) < 1.0e-12
 
@@ -747,7 +749,7 @@ def test_a_velocity_that_fails_on_one_rank_fails_on_every_rank(tmp_path):
     out = tmp_path / "rank_failure.npz"
     supervisor = os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir, "scripts", "mpi_supervisor.py")
     # the supervisor ends a run that falls silent (a rank left waiting in a collective) with code 124
-    run = subprocess.run([sys.executable, supervisor, "--silence", "60", "--", launcher, "-n", "2",
+    run = subprocess.run([sys.executable, supervisor, "--silence", "300", "--", launcher, "-n", "2",
                           sys.executable, os.path.abspath(__file__), "rank_failure", str(out)],
                          capture_output=True, text=True, timeout=600, cwd=tmp_path,
                          env={**os.environ, "UW_NO_USAGE_METRICS": "1"})

@@ -37,7 +37,7 @@ from underworld3.coupling.surface.engines import SurfaceEngine, box_triangulatio
 pytestmark = [pytest.mark.level_2, pytest.mark.tier_c]
 
 CASES = {
-    "uwsp": ("uwsp", {}),
+    "quagmire3": ("quagmire3", {}),
     "fastscape": ("fastscape", {}),
     "fastscape_remote": ("fastscape", {"placement": "remote", "python": sys.executable}),
     "gospl": ("gospl", {}),
@@ -45,7 +45,7 @@ CASES = {
     "landlab_remote": ("landlab", {"placement": "remote", "python": sys.executable}),
 }
 #: what each backend records besides the coupler's fields
-BACKEND_FIELDS = {"uwsp": {"discharge", "erosion_rate", "deposition_rate"},
+BACKEND_FIELDS = {"quagmire3": {"discharge", "erosion_rate", "deposition_rate"},
                   "fastscape": {"discharge"},
                   "gospl": {"discharge", "erosion_deposition_rate"},
                   "landlab": {"discharge", "drainage_area"}}

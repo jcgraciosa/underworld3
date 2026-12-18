@@ -4,7 +4,7 @@ r"""Parallel P1 interpolation on a surface triangulation.
 points held by any rank: the departure points of the semi-Lagrangian step, the
 top nodes of the tectonic mesh, particles. The surface model supplies its
 triangulation through :meth:`SurfaceModel.triangulation` in its own rank-local
-layout: a partitioned mesh with ghost nodes (uwsp, goSPL), or the whole mesh on
+layout: a partitioned mesh with ghost nodes (quagmire3, goSPL), or the whole mesh on
 rank 0 and nothing elsewhere (serial codes).
 
 The location is done once per set of points:

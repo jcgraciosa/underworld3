@@ -46,7 +46,7 @@ section, its width out of the plane.
 
 ## Parameters
 
-- `uw_backend`: `uwsp`, `fastscape`, `gospl` or `landlab`
+- `uw_backend`: `quagmire3`, `fastscape`, `gospl` or `landlab`
 - `uw_quick`: a coarse two-interval run, to check that everything works
 
 ```bash
@@ -66,7 +66,7 @@ from underworld3.coupling.surface import (HillslopeDiffusion, StickyAir, StreamP
                                           SurfaceCoupler, SurfaceProcess)
 
 # %%
-BACKEND = "uwsp"           # "uwsp", "fastscape", "gospl" or "landlab"
+BACKEND = "quagmire3"      # "quagmire3", "fastscape", "gospl" or "landlab"
 QUICK = False
 
 params = uw.Params(uw_backend=BACKEND, uw_quick=QUICK)

@@ -1,7 +1,7 @@
 r"""The contract every surface-process backend meets, checked on one small problem.
 
 Every backend is built the same way, ``SurfaceProcess(name, BoxSurface(...), ...)``:
-uwsp, fastscape and landlab (on rank 0, and through the bridge in another Python)
+quagmire3, fastscape and landlab (on rank 0, and through the bridge in another Python)
 and goSPL. A backend that is not installed is skipped with the reason
 :func:`~underworld3.coupling.surface.available_backends` gives. The checks are
 collective and hold on any number of ranks.
@@ -49,7 +49,7 @@ pytestmark = [pytest.mark.level_2, pytest.mark.tier_c]
 
 #: case -> (backend, options of SurfaceProcess)
 CASES = {
-    "uwsp": ("uwsp", {}),
+    "quagmire3": ("quagmire3", {}),
     "fastscape": ("fastscape", {}),
     "fastscape_remote": ("fastscape", {"placement": "remote", "python": sys.executable}),
     "gospl": ("gospl", {}),
@@ -58,8 +58,8 @@ CASES = {
 }
 
 # Relative to the relief: round-off for a code on rank 0, the solver tolerance for a partitioned code
-# (uwsp: as test_1602; goSPL stops its PETSc solves at rtol 1e-6).
-RANK_TOLERANCE = {"uwsp": 1.0e-10, "fastscape": 1.0e-12, "fastscape_remote": 1.0e-12,
+# (quagmire3: as test_1602; goSPL stops its PETSc solves at rtol 1e-6).
+RANK_TOLERANCE = {"quagmire3": 1.0e-10, "fastscape": 1.0e-12, "fastscape_remote": 1.0e-12,
                   "gospl": 1.0e-5,
                   "landlab": 1.0e-12, "landlab_remote": 1.0e-12}
 
@@ -69,7 +69,7 @@ PROMISED_KEYS = {"dt", "volume_change", "residual", "eroded", "deposited", "hill
 
 #: |eroded / law - 1| and |volume_change / law + 1| after one short step on ``dome``, with the law
 #: recomputed by ``_surface_reference`` (measured values in test_detachment_limited_budget_balances)
-LAW_TOLERANCE = {"uwsp": 1.0e-5, "fastscape": 1.0e-5, "fastscape_remote": 1.0e-5,
+LAW_TOLERANCE = {"quagmire3": 1.0e-5, "fastscape": 1.0e-5, "fastscape_remote": 1.0e-5,
                  "gospl": 1.0e-3,
                  "landlab": 1.0e-5, "landlab_remote": 1.0e-5}
 
@@ -200,7 +200,7 @@ def test_pass_through_translates_and_erodes_nothing(case):
     r"""Three steps of a uniform velocity carry the bump by (0.3, 0.12); erode does nothing.
 
     Each step moves 2 cells, as a coupling interval may. Error over the amplitude,
-    nodes over two cells from the edges (2026-11-25/27): uwsp 3.2 %, fastscape 3.0 %,
+    nodes over two cells from the edges (2026-11-25/27): quagmire3 3.2 %, fastscape 3.0 %,
     goSPL 3.0 %, Landlab 1.9 %; goSPL's own finite-volume advection 25 %.
     """
     velocity, dt, steps = np.array([0.1, 0.04]), 1.0, 3
@@ -274,7 +274,7 @@ def test_detachment_limited_budget_balances(case):
     (``_surface_reference``), routed along the backend's triangulation (D8 on
     Landlab's raster). A backend differs by the change of the rates within the
     step, :math:`O(\Delta t)`, and by its own receivers and areas. Measured
-    eroded / law - 1 at dt = 1e-6 (2026-11-25/27): uwsp -2.2e-7, fastscape -5.1e-7,
+    eroded / law - 1 at dt = 1e-6 (2026-11-25/27): quagmire3 -2.2e-7, fastscape -5.1e-7,
     Landlab -5.7e-7, goSPL 1.2e-4 (its Voronoi areas). The volume change agrees
     with ``eroded`` to round-off.
     """
@@ -350,7 +350,7 @@ def test_detachment_limited_steady_state_slope_area(case):
 
     Median, 90th percentile and max of |S/S_exact - 1| (2026-11-25/27):
     fastscape 7.6e-14, 3.3e-7, 0.31; goSPL 1.3e-9, 1.2e-8, 0.41; Landlab
-    3.5e-8, 3.5e-6, 7.5e-5; uwsp 1.56e-3, 0.23, 0.93 (explicit sub-steps).
+    3.5e-8, 3.5e-6, 7.5e-5; quagmire3 1.56e-3, 0.23, 0.93 (explicit sub-steps).
     """
     K, m, n, uplift, dt = 1.0, 0.5, 1.0, 1.0, 0.5
     max_intervals, settled = 200, 1.0e-4

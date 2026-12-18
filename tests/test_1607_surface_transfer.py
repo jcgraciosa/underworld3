@@ -275,7 +275,8 @@ def partitioned(tmp_path_factory):
 def test_partitioned_transfer_meets_the_baseline_on_any_rank_count(partitioned, name, ranks):
     value, outside = partitioned[ranks][f"{name}_value"], partitioned[ranks][f"{name}_outside"]
     check(name, value, outside, ranks)
-    assert np.abs(value - partitioned[1][f"{name}_value"]).max() <= 1.0e-12
+    if ranks > 1:
+        assert np.abs(value - partitioned[1][f"{name}_value"]).max() <= 1.0e-12
 
 
 def failure_case(case):

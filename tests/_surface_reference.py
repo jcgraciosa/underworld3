@@ -39,6 +39,7 @@ def gathered_surface(surface_model):
     round_off = 1.0e-9 * np.ptp(coords, axis=0).max()
     gap, order = tree.query(owned)
     assert gap.max() < round_off, "gather() misses owned nodes"
+    assert np.array_equal(np.sort(order), np.arange(h.size)), "a node is owned twice or not at all"
     gap, corner_node = tree.query(corners)
     assert gap.max() < round_off, "the triangulation has nodes that no rank owns"
     node_area = np.zeros(h.size)

@@ -34,7 +34,7 @@ surface = SurfaceProcess(backend, BoxSurface(...), rivers=StreamPower(...),
                          hillslope=HillslopeDiffusion(...))
 ```
 
-and the same description runs with `uwsp`, `fastscape`, `gospl` or `landlab`:
+and the same description runs with `quagmire3`, `fastscape`, `gospl` or `landlab`:
 only the name changes. Each code keeps the topography on its own mesh of the
 surface, which can be finer than the Stokes mesh.
 
@@ -53,13 +53,13 @@ surface, which can be finer than the Stokes mesh.
   below it becomes sediment, on the particles of a swarm; the mesh does not move.
 - **ALE** (`-uw_feedback ale`): the top of the mesh is moved onto the surface
   and the nodes below it are stretched; the top of the Stokes box is open.
-- **Placement**: uwsp and goSPL are partitioned over the ranks of the Stokes
+- **Placement**: quagmire3 and goSPL are partitioned over the ranks of the Stokes
   model; fastscape and landlab are serial and run on rank 0 (`root`) or in a
   Python process of their own (`remote`).
 
 ## Parameters
 
-- `uw_backend`: `uwsp`, `fastscape`, `gospl` or `landlab`
+- `uw_backend`: `quagmire3`, `fastscape`, `gospl` or `landlab`
 - `uw_placement`: `root` or `remote`, for the serial codes
 - `uw_feedback`: `sticky_air` or `ale`
 - `uw_quick`: a coarse two-step run, to check that everything works
@@ -86,7 +86,7 @@ Units are non-dimensional: the rock has density and viscosity 1, and gravity is 
 """
 
 # %%
-BACKEND = "uwsp"           # "uwsp", "fastscape", "gospl" or "landlab"
+BACKEND = "quagmire3"      # "quagmire3", "fastscape", "gospl" or "landlab"
 PLACEMENT = "root"         # fastscape, landlab: on rank 0 ("root") or in their own Python ("remote")
 FEEDBACK = "sticky_air"    # or "ale"
 QUICK = False
@@ -134,7 +134,7 @@ def initial_elevation(points):
             + 2.0e-3 * np.sin(17.0 * x + 3.0) * np.cos(13.0 * y + 1.0))
 
 
-# uwsp and goSPL are partitioned over the ranks and have no placement to choose
+# quagmire3 and goSPL are partitioned over the ranks and have no placement to choose
 options = {"placement": params.uw_placement} if params.uw_backend in ("fastscape", "landlab") else {}
 
 surface = SurfaceProcess(
