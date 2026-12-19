@@ -31,7 +31,7 @@ coupled to a **strip**, a narrow box $x_0 \le x \le x_1$, $0 \le y \le w$,
 whose elevation depends on $x$ alone:
 
 ```python
-surface = SurfaceProcess(backend, StripSurface((0.0, L), resolution, elevation=f), ...)
+lem = LEM.create(backend, LEMStrip((0.0, L), resolution, elevation=f), ...)
 ```
 
 The strip moves with $(v_x, 0, v_z)$, its base level is its two ends, its long
@@ -62,8 +62,7 @@ import numpy as np
 import sympy
 
 import underworld3 as uw
-from underworld3.coupling.surface import (HillslopeDiffusion, StickyAir, StreamPower, StripSurface,
-                                          SurfaceCoupler, SurfaceProcess)
+from underworld3.coupling.lem import FluvialProcess, HillslopeDiffusion, LEM, LEMCoupler, LEMStrip, StickyAir
 
 # %%
 BACKEND = "quagmire3"      # "quagmire3", "fastscape", "gospl" or "landlab"
@@ -98,8 +97,8 @@ def initial_elevation(x):
     return crust_top + 0.01 * (1.0 - (x - 1.0) ** 2) + 2.0e-3 * np.sin(17.0 * x + 3.0)
 
 
-surface = SurfaceProcess(params.uw_backend, StripSurface((0.0, L), sp_resolution, elevation=initial_elevation),
-                         rivers=StreamPower(K=K, m=0.5, n=1.0), hillslope=HillslopeDiffusion(kappa=kappa))
+lem = LEM.create(params.uw_backend, LEMStrip((0.0, L), sp_resolution, elevation=initial_elevation),
+                 rivers=FluvialProcess(K=K, m=0.5, n=1.0), hillslope=HillslopeDiffusion(kappa=kappa))
 
 # %% [markdown]
 r"""
@@ -144,8 +143,8 @@ interval, with the same name and index.
 """
 
 # %%
-coupler = SurfaceCoupler(mesh, v, surface, every=every, zero_net_flux=True,
-                         feedback=StickyAir(swarm, material, air_index=AIR, sediment_index=SEDIMENT))
+coupler = LEMCoupler(mesh, v, lem, every=every, zero_net_flux=True,
+                     feedback=StickyAir(swarm, material, air_index=AIR, sediment_index=SEDIMENT))
 if uw.mpi.rank == 0:
     os.makedirs(output, exist_ok=True)
 
@@ -155,7 +154,7 @@ def write(index):
     coupler.write_timestep("dome2d", index, outputPath=output)
 
 
-uw.pprint(f"backend {params.uw_backend} ({surface.placement}), {n_steps} steps")
+uw.pprint(f"backend {params.uw_backend} ({lem.placement}), {n_steps} steps")
 
 # %%
 for step in range(n_steps):
@@ -184,4 +183,4 @@ probe = np.column_stack((profile_x, np.zeros_like(profile_x))) if uw.mpi.rank ==
 h, _ = coupler.surface_height(probe)
 uw.pprint("x:", np.round(profile_x, 2))
 uw.pprint("h:", np.round(h, 4))
-surface.close()
+lem.close()

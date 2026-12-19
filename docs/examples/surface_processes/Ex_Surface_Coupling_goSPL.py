@@ -60,8 +60,8 @@ import numpy as np
 import sympy
 
 import underworld3 as uw
-from underworld3.coupling.surface import (BoxSurface, HillslopeDiffusion, StickyAir, StreamPower,
-                                          SurfaceCoupler, SurfaceProcess, available_backends)
+from underworld3.coupling.lem import (FluvialProcess, HillslopeDiffusion, LEM, LEMBox, LEMCoupler, StickyAir,
+                                      available_backends)
 
 # the coarse Stokes mesh has no multigrid hierarchy, which uw3 points out at every solve
 warnings.filterwarnings("ignore", message="Stokes: the velocity block fell back")
@@ -112,18 +112,18 @@ def initial_elevation(points):
             + 2.0e-3 * np.sin(17.0 * x + 3.0) * np.cos(13.0 * y + 1.0))
 
 
-surface = SurfaceProcess(
+lem = LEM.create(
     "gospl",
-    BoxSurface((0.0, L, 0.0, W), resolution=sp_resolution, elevation=initial_elevation),
-    rivers=StreamPower(K=K, m=0.5, n=1.0),
+    LEMBox((0.0, L, 0.0, W), resolution=sp_resolution, elevation=initial_elevation),
+    rivers=FluvialProcess(K=K, m=0.5, n=1.0),
     hillslope=HillslopeDiffusion(kappa=kappa),
 )
-coords0, h0 = surface.gather()
-uw.pprint(f"{type(surface).__name__}: placement {surface.placement!r}, {len(h0)} nodes")
+coords0, h0 = lem.gather()
+uw.pprint(f"{type(lem).__name__}: placement {lem.placement!r}, {len(h0)} nodes")
 
 # %%
 tri = mtri.Triangulation(coords0[:, 0], coords0[:, 1])
-points, cells = surface.triangulation()
+points, cells = lem.triangulation()
 
 if uw.mpi.rank == 0:
     fig, ax = plt.subplots(1, 2, figsize=(12, 3.6), constrained_layout=True)
@@ -162,7 +162,7 @@ swarm = uw.swarm.Swarm(mesh)
 material = uw.swarm.IndexSwarmVariable("material", swarm, indices=3, proxy_location="cells")
 swarm.populate(fill_param=3)
 particles = np.asarray(swarm.coords)
-h_at_particles, _ = surface.elevation_at(particles)
+h_at_particles, _ = lem.elevation_at(particles)
 material.array[:, 0, 0] = np.where(particles[:, 2] <= h_at_particles, ROCK, AIR)
 
 solid = material.sym[ROCK] + material.sym[SEDIMENT]
@@ -191,7 +191,7 @@ def show_section(title, name):
     for index, label, colour in ((AIR, "air", "#bcdcf0"), (ROCK, "rock", "#b08850"), (SEDIMENT, "sediment", "#e0c040")):
         pick = near & (mat == index)
         ax.scatter(xyz[pick, 0], xyz[pick, 2], s=5, c=colour, label=label)
-    coords, h = surface.gather()
+    coords, h = lem.gather()
     xs = np.linspace(0.0, L, 401)
     profile = mtri.LinearTriInterpolator(mtri.Triangulation(coords[:, 0], coords[:, 1]), h)(xs, np.full_like(xs, 0.5 * W))
     ax.plot(xs, profile, "k", lw=1.5, label="surface-process surface")
@@ -226,8 +226,8 @@ discharge and erosion rate.
 """
 
 # %%
-coupler = SurfaceCoupler(mesh, v, surface, every=every, zero_net_flux=True,
-                         feedback=StickyAir(swarm, material, air_index=AIR, sediment_index=SEDIMENT))
+coupler = LEMCoupler(mesh, v, lem, every=every, zero_net_flux=True,
+                     feedback=StickyAir(swarm, material, air_index=AIR, sediment_index=SEDIMENT))
 
 
 def write(index):
@@ -254,7 +254,7 @@ else:
     write(0)
 first = coupler.steps
 
-surfaces = [(coupler.time, surface.gather()[1])]
+surfaces = [(coupler.time, lem.gather()[1])]
 start = time.time()
 for step in range(first, params.uw_steps):
     stokes.solve(zero_init_guess=(step == 0))
@@ -263,7 +263,7 @@ for step in range(first, params.uw_steps):
     info = coupler.step(dt)
     if info["coupled"]:
         write(info["step"])
-        surfaces.append((info["time"], surface.gather()[1]))
+        surfaces.append((info["time"], lem.gather()[1]))
         uw.pprint(f"t = {info['time']:6.3f}: eroded {info['eroded']:.3e}, dV_SP {info['volume_change']:+.3e}, "
                   f"max|dh_SP| {info['max_abs_dh']:.2e}, particles eroded {info['particles_eroded']}")
 uw.pprint(f"{params.uw_steps - first} Stokes steps, {len(coupler.history)} coupling intervals in all, "
@@ -308,8 +308,8 @@ if uw.mpi.rank == 0:
 # %%
 # goSPL's discharge on its own mesh; in parallel each rank holds its part, so see it in ParaView instead
 if uw.mpi.size == 1:
-    discharge = surface.output_fields()["discharge"]
-    nodes = surface.node_coordinates()
+    discharge = lem.output_fields()["discharge"]
+    nodes = lem.node_coordinates()
     fig, ax = plt.subplots(figsize=(6.5, 3.6), constrained_layout=True)
     im = ax.tripcolor(mtri.Triangulation(nodes[:, 0], nodes[:, 1]), np.log10(np.maximum(discharge, 1.0e-12)),
                       cmap="Blues")
@@ -344,4 +344,4 @@ if uw.mpi.rank == 0:
 
 # %%
 show_section(f"y = W/2 at t = {coupler.time:.2f}: the eroded dome, rock turned to air", "section_end")
-surface.close()
+lem.close()

@@ -16,7 +16,7 @@ def dome(points):
     return np.sin(0.5 * np.pi * x) * np.sin(np.pi * y) * (0.2 + 0.05 * x + 0.02 * y)
 
 
-def gathered_surface(surface_model):
+def gathered_surface(lem):
     r"""The whole surface on every rank: ``coords, h, area, fixed, cells``, nodes in the order of ``gather()``.
 
     ``coords`` are :math:`(x, y)` in a box and Cartesian on a sphere. The owned
@@ -24,13 +24,13 @@ def gathered_surface(surface_model):
     by their coordinates; a match farther than round-off fails.
     """
     comm = uw.mpi.comm
-    dim = 2 if surface_model.geometry == "box" else 3
-    coords, h = surface_model.gather()
+    dim = 2 if lem.geometry == "box" else 3
+    coords, h = lem.gather()
     coords = coords[:, :dim]
-    owned = np.vstack(comm.allgather(np.asarray(surface_model.node_coordinates(), dtype=float)[:, :dim]))
-    area = np.concatenate(comm.allgather(np.asarray(surface_model.node_area(), dtype=float)))
-    fixed = np.concatenate(comm.allgather(np.asarray(surface_model.fixed_nodes(), dtype=bool)))
-    tri_coords, cells = surface_model.triangulation()
+    owned = np.vstack(comm.allgather(np.asarray(lem.node_coordinates(), dtype=float)[:, :dim]))
+    area = np.concatenate(comm.allgather(np.asarray(lem.node_area(), dtype=float)))
+    fixed = np.concatenate(comm.allgather(np.asarray(lem.fixed_nodes(), dtype=bool)))
+    tri_coords, cells = lem.triangulation()
     cells = np.asarray(cells, dtype=np.int64).reshape(-1, 3)
     cells = cells[(cells >= 0).all(axis=1)]
     corners = np.vstack(comm.allgather(np.asarray(tri_coords, dtype=float)[:, :dim][cells].reshape(-1, dim)))
@@ -89,7 +89,7 @@ def accumulated_discharge(h, receiver, area, fixed, rain=1.0):
 
 
 def stream_power_rates(coords, h, area, fixed, cells, K, m=0.5, n=1.0, G=0.0, rain=1.0, d=0.0, edges=None):
-    r"""Erosion and deposition rates of :class:`StreamPower`, at every node of ``h``.
+    r"""Erosion and deposition rates of :class:`FluvialProcess`, at every node of ``h``.
 
     Steepest descent along the edges (:func:`steepest_descent`), :math:`Q`
     accumulated over ``area`` (:func:`accumulated_discharge`),

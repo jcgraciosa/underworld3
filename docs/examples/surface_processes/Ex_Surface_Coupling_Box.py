@@ -30,15 +30,15 @@ The surface-process code is chosen by name. The surface and its processes are
 described once,
 
 ```python
-surface = SurfaceProcess(backend, BoxSurface(...), rivers=StreamPower(...),
-                         hillslope=HillslopeDiffusion(...))
+lem = LEM.create(backend, LEMBox(...), rivers=FluvialProcess(...),
+                 hillslope=HillslopeDiffusion(...))
 ```
 
 and the same description runs with `quagmire3`, `fastscape`, `gospl` or `landlab`:
 only the name changes. Each code keeps the topography on its own mesh of the
 surface, which can be finer than the Stokes mesh.
 
-`SurfaceCoupler` runs one coupling interval every `every` Stokes steps:
+`LEMCoupler` runs one coupling interval every `every` Stokes steps:
 
 1. the Stokes velocity is sampled at the surface nodes and averaged over the interval;
 2. the surface is advected horizontally and lifted by the vertical velocity;
@@ -47,7 +47,7 @@ surface, which can be finer than the Stokes mesh.
 
 ## Key Concepts
 
-- **`SurfaceProcess`**: a backend-neutral surface-process model; the rivers
+- **`LEM`**: a backend-neutral surface-process model; the rivers
   follow $E = K P^d Q^m S^n$ and the hillslopes $\partial_t h = \kappa \nabla^2 h$.
 - **Sticky air** (default feedback): rock above the surface becomes air and air
   below it becomes sediment, on the particles of a swarm; the mesh does not move.
@@ -75,8 +75,7 @@ import numpy as np
 import sympy
 
 import underworld3 as uw
-from underworld3.coupling.surface import (ALE, BoxSurface, HillslopeDiffusion, StickyAir,
-                                          StreamPower, SurfaceCoupler, SurfaceProcess)
+from underworld3.coupling.lem import ALE, FluvialProcess, HillslopeDiffusion, LEM, LEMBox, LEMCoupler, StickyAir
 
 # %% [markdown]
 r"""
@@ -137,10 +136,10 @@ def initial_elevation(points):
 # quagmire3 and goSPL are partitioned over the ranks and have no placement to choose
 options = {"placement": params.uw_placement} if params.uw_backend in ("fastscape", "landlab") else {}
 
-surface = SurfaceProcess(
+lem = LEM.create(
     params.uw_backend,
-    BoxSurface((0.0, L, 0.0, W), resolution=sp_resolution, elevation=initial_elevation),
-    rivers=StreamPower(K=K, m=0.5, n=1.0),
+    LEMBox((0.0, L, 0.0, W), resolution=sp_resolution, elevation=initial_elevation),
+    rivers=FluvialProcess(K=K, m=0.5, n=1.0),
     hillslope=HillslopeDiffusion(kappa=kappa),
     **options,
 )
@@ -182,7 +181,7 @@ if sticky_air:
     swarm.populate(fill_param=3)
     # rock below the surface-process model's own surface, so that the first feedback changes nothing
     points = np.asarray(swarm.coords)
-    h, _ = surface.elevation_at(points)
+    h, _ = lem.elevation_at(points)
     material.array[:, 0, 0] = np.where(points[:, 2] <= h, ROCK, AIR)
 
     solid = material.sym[ROCK] + material.sym[SEDIMENT]
@@ -225,9 +224,9 @@ if sticky_air:
 else:
     feedback = ALE()
 
-coupler = SurfaceCoupler(mesh, v, surface, feedback=feedback, every=every, zero_net_flux=True)
+coupler = LEMCoupler(mesh, v, lem, feedback=feedback, every=every, zero_net_flux=True)
 
-uw.pprint(f"backend {params.uw_backend} ({surface.placement}), feedback {params.uw_feedback}, "
+uw.pprint(f"backend {params.uw_backend} ({lem.placement}), feedback {params.uw_feedback}, "
           f"{n_steps} steps")
 
 # %% [markdown]
@@ -260,7 +259,7 @@ r"""
 """
 
 # %%
-_, h = surface.gather()
+_, h = lem.gather()
 uw.pprint(f"after t = {coupler.time:.3f}: surface from {h.min():.4f} to {h.max():.4f}, "
           f"total eroded = {sum(r['eroded'] for r in coupler.history):.4e}, "
           f"dV_SP = {sum(r['volume_change'] for r in coupler.history):+.4e}")
