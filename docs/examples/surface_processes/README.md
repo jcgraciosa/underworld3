@@ -50,6 +50,20 @@ coupler = LEMCoupler(mesh, v, lem, feedback=ALE())
 
 Every rank must hold part of the top: quagmire3 cannot yet run where a rank holds none of it.
 
+## Time steps
+
+By default the LEM runs after every tectonic step, over that step, with all
+the uplift first. Shorter LEM steps alternate uplift and erosion, and cover the
+step exactly:
+
+```python
+coupler = LEMCoupler(mesh, v, lem, feedback=..., lem_dt=uw.quantity(1, "kyr"))   # or lem_steps=10
+```
+
+Each LEM step moves the surface with the step's velocity, then runs the
+processes. `every=n` couples every `n` tectonic steps instead, with their mean
+velocity, for an LEM that costs more than the Stokes solve.
+
 ## 2-D models
 
 Surface-process codes run on two-dimensional surfaces, so a 2-D model

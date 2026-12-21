@@ -74,7 +74,7 @@ params = uw.Params(uw_steps=16, uw_restart="")
 
 elements = (8, 4, 4)        # Stokes mesh: finer stalls the solver without a multigrid hierarchy
 sp_resolution = 0.04        # node spacing of the surface-process mesh
-every = 2                   # Stokes steps per coupling interval
+every = 1                   # Stokes steps per coupling interval
 L, W = 2.0, 1.0             # box length and width
 crust_top, air_top = 0.5, 0.75
 K, kappa = 0.05, 2.0e-4     # erodibility, hillslope diffusivity

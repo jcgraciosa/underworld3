@@ -8,6 +8,9 @@ every rank but rank 0 owns no surface nodes. Baselines:
   horizontal velocity is the translated bump (to P1 interpolation error) and
   :math:`\\Delta h_{SP} = 0`, whatever form the velocity is given in;
 * interval mean: the uplift over an interval is :math:`\\sum U_k\\,\\delta t_k`;
+* LEM steps: :math:`n` steps of uplift then exact decay are the recursion
+  :math:`h \\leftarrow (h + U\\delta)\\,e^{-k\\delta}`, :math:`\\delta = \\Delta t / n`, which
+  converges to the coupled solution at first order; the steps cover the interval exactly;
 * net flux: the area-mean uplift is removed exactly and the volume is kept;
 * budget: the reported volume change equals the engine's eroded volume, and
   is zero for conservative diffusion; under ALE the mesh volume is the volume
@@ -236,6 +239,109 @@ def test_interval_uses_the_mean_velocity():
         if k < 2:
             assert np.array_equal(lem.gather()[1], h0)     # nothing moves inside an interval
     assert np.abs(lem.gather()[1] - h0 - expected).max() < 1.0e-14
+
+
+class _Decay(LEMEngine):
+    r"""Erosion in proportion to the height, solved exactly: :math:`h \leftarrow h\, e^{-k\,\delta t}`."""
+
+    def __init__(self, points, cells, fixed, elevation, rate):
+        super().__init__(points, cells, fixed, elevation)
+        self.rate = rate
+
+    def run(self, dt):
+        kept = np.exp(-self.rate * dt)
+        eroded = float(np.sum(self.node_area * self._h)) * (1.0 - kept)
+        self._h *= kept
+        return {"eroded": eroded, "deposited": 0.0}
+
+
+def decay_lem(rate, height=1.0):
+    def build():
+        points, cells, edge = box_triangulation(EXTENT, 0.25)
+        return _Decay(points, cells, np.zeros_like(edge), np.full(points.shape[0], height), rate)
+
+    return RootLEM(build, fixed_boundary=False)
+
+
+def _record_calls(lem):
+    """Wrap ``lem.move`` and ``lem.erode`` to record each call's name and time step."""
+    calls = []
+    move, erode = lem.move, lem.erode
+
+    def recorded_move(v_h, uplift, dt):
+        calls.append(("move", dt))
+        return move(v_h, uplift, dt)
+
+    def recorded_erode(dt):
+        calls.append(("erode", dt))
+        return erode(dt)
+
+    lem.move, lem.erode = recorded_move, recorded_erode
+    return calls
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize("option", ["lem_steps", "lem_dt"])
+def test_lem_steps_alternate_uplift_and_erosion(option):
+    U, k, T, h0 = 0.5, 2.0, 1.0, 1.0
+
+    def run(n):
+        lem = decay_lem(k, h0)
+        steps = {"lem_steps": n} if option == "lem_steps" else {"lem_dt": T / n}
+        coupler = LEMCoupler(tectonic_box((2, 2, 2)), uniform((0.0, 0.0, U)), lem, **steps)
+        volume = lem.total_volume()
+        coupler.step(T)
+        return lem.gather()[1], coupler.history[-1], lem.total_volume() - volume
+
+    errors = {}
+    for n in (1, 10, 20, 40):
+        h, record, change = run(n)
+        delta, expected = T / n, h0
+        for _ in range(n):
+            expected = (expected + U * delta) * np.exp(-k * delta)
+        assert np.abs(h - expected).max() < 1.0e-14
+        assert record["lem_steps"] == n
+        assert abs(record["dt"] - T) < 1.0e-15
+        # the budget is the whole interval's: the surface processes' share of the change in volume
+        area = (EXTENT[1] - EXTENT[0]) * (EXTENT[3] - EXTENT[2])
+        assert abs(record["volume_change"] - (change - U * T * area)) < 1.0e-13
+        assert abs(record["volume_change"] + record["eroded"]) < 1.0e-13
+        errors[n] = np.abs(h - (U / k + (h0 - U / k) * np.exp(-k * T))).max()
+    assert abs(np.log2(errors[20] / errors[40]) - 1.0) < 0.02      # first order in the LEM step
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize("lem_dt,steps", [(0.1, 3), (0.25, 2)])
+def test_lem_dt_covers_the_interval_in_equal_steps(lem_dt, steps):
+    lem = decay_lem(0.0)
+    calls = _record_calls(lem)
+    coupler = LEMCoupler(tectonic_box((2, 2, 2)), uniform((0.0, 0.0, 0.0)), lem, every=2, lem_dt=lem_dt)
+    coupler.step(0.1)
+    coupler.step(0.2)
+    # the interval, 0.30000000000000004, is three steps of 0.1 (not four) or two of 0.15
+    assert [name for name, _ in calls] == ["move", "erode"] * steps
+    assert [dt for name, dt in calls if name == "erode"] == [(0.1 + 0.2) / steps] * steps
+
+
+@pytest.mark.tier_b
+def test_lem_steps_under_ale_split_the_erosion_only():
+    # ALE moves the surface with the flow after every tectonic step; the LEM steps divide the erosion
+    lem = root_lem(0.04, lowering=0.01)
+    coupler = LEMCoupler(simplex_box(), uniform((0.0, 0.0, 0.02)), lem, feedback=ALE(), every=2, lem_steps=3)
+    calls = _record_calls(lem)
+    coupler.step(0.5)
+    coupler.step(0.5)
+    assert [name for name, _ in calls] == ["move", "move", "erode", "erode", "erode"]
+    assert [dt for name, dt in calls if name == "erode"] == [1.0 / 3] * 3
+    assert coupler.history[-1]["lem_steps"] == 3
+
+
+@pytest.mark.tier_b
+@pytest.mark.parametrize("options", [{"lem_dt": 0.1, "lem_steps": 2}, {"lem_steps": 0}, {"lem_steps": 2.5},
+                                     {"lem_dt": 0.0}, {"lem_dt": -1.0}])
+def test_lem_step_options_are_checked(options):
+    with pytest.raises(ValueError, match="lem_"):
+        LEMCoupler(tectonic_box((2, 2, 2)), uniform((0.0, 0.0, 0.0)), root_lem(0.25), **options)
 
 
 @pytest.mark.tier_c

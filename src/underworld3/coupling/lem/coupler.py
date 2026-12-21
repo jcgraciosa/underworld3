@@ -6,17 +6,21 @@ One coupling interval is ``every`` tectonic steps of total length :math:`\Delta 
    nodes (:meth:`LEMCoupler.sample_points`) and the displacement is
    accumulated, so the interval uses the mean velocity
    :math:`\bar{\mathbf v} = \sum \mathbf v\,\delta t / \Delta t`;
-2. the LEM moves its topography with :math:`\bar{\mathbf v}`:
-   tangential advection and uplift :math:`\bar{\mathbf v}\cdot\hat{\mathbf n}\,\Delta t`;
-3. it runs its surface processes over :math:`\Delta t`, which change the
-   topography by :math:`\Delta h_{SP}`;
+2. the LEM moves its topography with :math:`\bar{\mathbf v}` over
+   :math:`\delta = \Delta t / n`: tangential advection and uplift
+   :math:`\bar{\mathbf v}\cdot\hat{\mathbf n}\,\delta`;
+3. it runs its surface processes over :math:`\delta`, which change the
+   topography by :math:`\Delta h_{SP}`; steps 2 and 3 repeat :math:`n` times,
+   so uplift and erosion alternate (``lem_dt`` or ``lem_steps``; by default
+   :math:`n = 1`, all the uplift first);
 4. the tectonic model receives the new surface through :class:`Feedback`
    strategies: :class:`StickyAir` (swap particle materials), :class:`LevelSet`
    (write the surface onto a mesh field) or :class:`ALE` (move the mesh onto
    the surface). :class:`FreeSurface` is not available yet.
 
 Under :class:`ALE` the mesh moves with the surface, so step 2 runs after every
-tectonic step; the surface processes still run every ``every`` steps.
+tectonic step; the surface processes still run every ``every`` steps, in
+:math:`n` steps of :math:`\delta`.
 
 A coupler is saved and restored with the rest of the model
 (``model.save_state`` / ``model.load_state``), LEM included: build
@@ -62,6 +66,10 @@ from underworld3.utilities.unit_aware_array import UnitAwareArray
 
 from .transfer import LEMInterpolator, LEMLocator, _raise_on_every_rank, unit_vectors
 
+# Relative slack on interval / lem_dt: an interval of a whole number of LEM steps up to round-off
+# (0.1 + 0.2 = 0.30000000000000004 for three steps of 0.1) is not split into one step more.
+_STEP_SLACK = 1.0e-12
+
 
 def _allreduce(value, op="sum"):
     from mpi4py import MPI
@@ -92,6 +100,20 @@ def _model_values(values):
         # a pint Quantity (swarm.coords): non_dimensionalise takes a UnitAwareArray
         values = UnitAwareArray(np.asarray(values.magnitude, dtype=float), units=str(units))
     return np.asarray(uw.non_dimensionalise(values), dtype=float)
+
+
+def _model_time(value):
+    """A time in model units: a quantity is non-dimensionalised, a number is one already."""
+    return float(uw.non_dimensionalise(value)) if getattr(value, "units", None) is not None else float(value)
+
+
+def _add_budget(total, budget):
+    """Add the budget of one LEM step to ``total``: volumes, counts and ``dt`` add up, labels are kept."""
+    for key, value in budget.items():
+        if key in total and isinstance(value, (int, float, np.number)) and not isinstance(value, bool):
+            total[key] += value
+        else:
+            total[key] = value
 
 
 def _mesh_coords(mesh):
@@ -289,6 +311,12 @@ class LEMCoupler(uw_object):
         (the surface follows the tectonics and nothing comes back).
     every : int
         Tectonic steps per coupling interval.
+    lem_dt : float or quantity, optional
+        The longest LEM step: an interval :math:`\Delta t` is split into
+        :math:`n = \lceil \Delta t / \delta t_{LEM} \rceil` equal steps, which
+        cover it exactly.
+    lem_steps : int, optional
+        The number of LEM steps per interval, instead of ``lem_dt``.
     sample_inset : float
         The velocity is sampled this fraction of the size of the mesh below
         the surface, or below the top of the mesh where that is lower, so that
@@ -297,7 +325,11 @@ class LEMCoupler(uw_object):
         Remove the area-mean normal velocity at the surface nodes. A closed,
         incompressible interior has no net flux, but a coarse Stokes solution
         can, which would lift or sink the whole surface. The rate removed is
-        reported as ``mean_uplift_removed``.
+        reported as ``mean_uplift_removed``. Only the LEM's velocity is
+        corrected: under :class:`StickyAir` the particles still move with the
+        net flux, and the swaps that put them back on the LEM surface relabel
+        the difference as air or sediment each interval. A finer Stokes mesh
+        or :class:`ALE` removes the cause.
     sync_initial : bool
         Apply the feedback once at construction, so that the tectonic model
         starts from the LEM's topography.
@@ -308,20 +340,26 @@ class LEMCoupler(uw_object):
     A 2-D mesh receives the strip averaged across its width, sampled on lines
     along the strip about one node spacing apart.
 
+    Each LEM step moves the surface with the interval's mean velocity over
+    :math:`\Delta t / n`, then runs the surface processes over :math:`\Delta t / n`,
+    so uplift and erosion alternate. With one step, the default, all the
+    uplift comes first. Under :class:`ALE` the surface follows the flow after
+    every tectonic step, and the LEM steps divide the surface processes only.
+
     Attributes
     ----------
     history : list of dict
-        One record per coupling interval: the LEM's budget
-        (``volume_change`` is :math:`\int \Delta h_{SP}\, dA`), ``time``,
-        ``step``, ``max_abs_dh`` and what the feedback reported.
+        One record per coupling interval: the LEM's budget summed over its
+        steps (``volume_change`` is :math:`\int \Delta h_{SP}\, dA`), ``time``,
+        ``step``, ``lem_steps``, ``max_abs_dh`` and what the feedback reported.
 
     See Also
     --------
     write_timestep : the surface beside the tectonic model's output.
     """
 
-    def __init__(self, mesh, velocity, lem, feedback=None, every=1, sample_inset=1.0e-6,
-                 zero_net_flux=False, sync_initial=True, top_boundary=None):
+    def __init__(self, mesh, velocity, lem, feedback=None, every=1, lem_dt=None, lem_steps=None,
+                 sample_inset=1.0e-6, zero_net_flux=False, sync_initial=True, top_boundary=None):
         if mesh.cdim not in (2, 3):
             raise ValueError(f"the LEM coupler needs a 2-D or 3-D tectonic mesh, got cdim = {mesh.cdim}")
         if mesh.cdim == 2 and lem.geometry != "box":
@@ -329,6 +367,12 @@ class LEMCoupler(uw_object):
                              f"not to a {lem.geometry}")
         if int(every) < 1:
             raise ValueError(f"every must be a positive number of steps, got {every!r}")
+        if lem_dt is not None and lem_steps is not None:
+            raise ValueError("give lem_dt or lem_steps, not both")
+        if lem_steps is not None and (int(lem_steps) != lem_steps or lem_steps < 1):
+            raise ValueError(f"lem_steps must be a positive whole number, got {lem_steps!r}")
+        if lem_dt is not None and not _model_time(lem_dt) > 0.0:
+            raise ValueError(f"lem_dt must be positive, got {lem_dt!r}")
         if feedback is None:
             feedback = ()
         elif isinstance(feedback, Feedback):
@@ -345,6 +389,8 @@ class LEMCoupler(uw_object):
         self.lem = lem
         self.geometry = lem.geometry
         self.every = int(every)
+        self.lem_dt = None if lem_dt is None else _model_time(lem_dt)
+        self.lem_steps = None if lem_steps is None else int(lem_steps)
         self.zero_net_flux = bool(zero_net_flux)
         self.time = 0.0
         self.steps = 0
@@ -481,7 +527,7 @@ class LEMCoupler(uw_object):
             ``time``, ``step``, ``coupled`` (whether the surface processes ran)
             and, when they did, the interval's record (see :attr:`history`).
         """
-        dt = float(uw.non_dimensionalise(dt)) if getattr(dt, "units", None) is not None else float(dt)
+        dt = _model_time(dt)
         lem = self.lem
         v = self.sample_velocity()
         self.time += dt
@@ -500,12 +546,18 @@ class LEMCoupler(uw_object):
         coupled = self._count >= self.every
         if coupled:
             mean = self._displacement / self._elapsed
-            if not self._follows_flow:
-                lem.move(*lem.split_velocity(mean), self._elapsed)
-            dh = lem.erode(self._elapsed)
+            steps = self._lem_step_count(self._elapsed)
+            delta = self._elapsed / steps
+            tectonic = None if self._follows_flow else lem.split_velocity(mean)
+            dh, budget = 0.0, {}
+            for _ in range(steps):
+                if tectonic is not None:
+                    lem.move(*tectonic, delta)
+                dh = dh + lem.erode(delta)
+                _add_budget(budget, getattr(lem, "last_budget", {}))
             self._interval_velocity, self._interval_change = mean, dh
             self._total_change = dh if self._total_change is None else self._total_change + dh
-            info.update(self._record(dh))
+            info.update(self._record(dh, budget, steps))
             self._reset_interval()
         if coupled or self._follows_flow:
             changes = self.update_feedback(dt)
@@ -514,9 +566,17 @@ class LEMCoupler(uw_object):
                 self.history[-1].update(changes)
         return info
 
-    def _record(self, dh):
-        record = dict(getattr(self.lem, "last_budget", {}))
-        record.update({"coupled": True, "time": self.time, "step": self.steps,
+    def _lem_step_count(self, interval):
+        """The number of LEM steps in an interval of length ``interval``."""
+        if self.lem_steps is not None:
+            return self.lem_steps
+        if self.lem_dt is None:
+            return 1
+        return max(1, int(np.ceil(interval / self.lem_dt * (1.0 - _STEP_SLACK))))
+
+    def _record(self, dh, budget, steps):
+        record = dict(budget)
+        record.update({"coupled": True, "time": self.time, "step": self.steps, "lem_steps": steps,
                        "max_abs_dh": _allreduce(float(np.abs(dh).max()) if np.size(dh) else 0.0, "max")})
         self.history.append(record)
         return record

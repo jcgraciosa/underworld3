@@ -108,7 +108,7 @@ else:
 L, W = 2.0, 1.0            # box length (x) and width (y)
 crust_top = 0.5            # top of the rock
 air_top = 0.75             # top of the sticky air
-every = 2                  # Stokes steps per coupling interval
+every = 1                  # Stokes steps per coupling interval
 
 K = 0.05                   # erodibility
 kappa = 2.0e-4             # hillslope diffusivity

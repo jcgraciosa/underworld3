@@ -14,7 +14,8 @@ r"""The quagmire3 backend of ``underworld3.coupling.lem``: Quagmire on a uw3 sur
   the solution of :math:`\kappa \nabla^2 h = -U` on the rectangle, and creep
   carries off through the base level what is uplifted;
 * rank invariance: the same coupled intervals on 1, 2 and 4 ranks give the
-  same surface. This file is also the worker of that test:
+  same surface; under sticky air, with a swarm carried by the flow, the same
+  particles turn to air or sediment. This file is also the worker of those tests:
   ``python -m mpi4py <this file> <case> <out.npz>``.
 """
 
@@ -27,7 +28,7 @@ import pytest
 from _surface_reference import dome, gathered_surface, stream_power_rates
 
 import underworld3 as uw
-from underworld3.coupling.lem import ALE, FluvialProcess, HillslopeDiffusion, LEMBox, LEMCoupler, LEMSphere
+from underworld3.coupling.lem import ALE, FluvialProcess, HillslopeDiffusion, LEMBox, LEMCoupler, LEMSphere, StickyAir
 from underworld3.coupling.lem.backends import quagmire3 as backend
 
 _ok, _reason = backend.available()
@@ -388,6 +389,47 @@ def _run_case(name, intervals=3):
     return lem.gather()
 
 
+def _sticky_air_case(intervals=3, dt=0.2):
+    """StickyAir over quagmire3, with the swarm carried by a prescribed flow and two LEM steps per interval.
+
+    Returns, on rank 0, the gathered surface, each interval's swaps, and every particle with its material.
+    """
+    lem = backend.build(LEMBox(EXTENT, 0.05, elevation=_sloping_bump),
+                        rivers=FluvialProcess(K=2.0, G=0.5), hillslope=HillslopeDiffusion(1.0e-3),
+                        fill_pits="routing")
+    top = 0.75
+    mesh = uw.meshing.UnstructuredSimplexBox(minCoords=(0.0, 0.0, 0.0), maxCoords=(EXTENT[1], EXTENT[3], top),
+                                             cellSize=0.125)
+    v = uw.discretisation.MeshVariable("V", mesh, mesh.dim, degree=2)
+    x = np.asarray(v.coords)
+    # tangential on every wall, so no particle leaves the box; a dome rises and a trough sinks,
+    # so that rock is eroded to air and air buried as sediment
+    v.array[:, 0, 0] = 0.01 * np.sin(np.pi * x[:, 0] / EXTENT[1])
+    v.array[:, 0, 1] = 0.0
+    rise = np.exp(-((x[:, 0] - 1.0) ** 2 + (x[:, 1] - 0.5) ** 2) / 0.1)
+    trough = np.exp(-((x[:, 0] - 1.6) ** 2) / 0.02)
+    v.array[:, 0, 2] = (0.03 * rise - 0.05 * trough) * np.sin(np.pi * x[:, 2] / top)
+    swarm = uw.swarm.Swarm(mesh)
+    material = uw.swarm.IndexSwarmVariable("material", swarm, indices=3, proxy_location="cells")
+    swarm.populate(fill_param=2)
+    points = np.asarray(swarm.coords)
+    h, _ = lem.elevation_at(points)
+    material.array[:, 0, 0] = np.where(points[:, 2] <= h, 0, 1)
+    coupler = LEMCoupler(mesh, v, lem, lem_steps=2, feedback=StickyAir(swarm, material, air_index=1, sediment_index=2))
+    swaps = []
+    for _ in range(intervals):
+        swarm.advection(v.sym, dt)
+        info = coupler.step(dt)
+        swaps.append([info["particles_eroded"], info["particles_deposited"]])
+    coords, h = lem.gather()
+    particles = uw.mpi.comm.gather(np.column_stack((np.asarray(swarm.coords), np.asarray(material.array)[:, 0, 0])))
+    if uw.mpi.rank != 0:
+        return None
+    particles = np.concatenate(particles)
+    order = np.lexsort(np.round(particles[:, 2::-1], 9).T)
+    return {"c": np.round(coords, 10), "h": h, "swaps": np.asarray(swaps), "particles": particles[order]}
+
+
 def _run_parallel(case, ranks, out):
     root = Path(__file__).resolve().parents[1]
     launcher = [] if ranks == 1 else [str(Path(sys.executable).with_name("mpiexec")), "-n", str(ranks)]
@@ -413,6 +455,24 @@ def test_rank_invariance(case, tolerance, tmp_path):
     for ranks in (2, 4):
         assert np.array_equal(serial["c"], results[ranks]["c"])
         assert np.abs(serial["h"] - results[ranks]["h"]).max() < tolerance
+
+
+@pytest.mark.skipif(not Path(sys.executable).with_name("mpiexec").exists(),
+                    reason="needs mpiexec beside the Python interpreter")
+def test_sticky_air_rank_invariance(tmp_path):
+    """The same particles turn to air or sediment on 1, 2 and 4 ranks, against the same surface."""
+    if uw.mpi.size != 1:
+        pytest.skip("Run in serial; it launches its own serial and parallel runs.")
+    results = {ranks: _run_parallel("sticky_air", ranks, tmp_path / f"sticky_air_{ranks}.npz") for ranks in (1, 2, 4)}
+    serial = results[1]
+    assert serial["swaps"][:, 0].sum() > 0 and serial["swaps"][:, 1].sum() > 0
+    for ranks in (2, 4):
+        assert np.array_equal(serial["c"], results[ranks]["c"])
+        assert np.abs(serial["h"] - results[ranks]["h"]).max() < 1.0e-10
+        assert np.array_equal(serial["swaps"], results[ranks]["swaps"])
+        # the same particles, carried the same way, hold the same material
+        assert np.abs(serial["particles"][:, :3] - results[ranks]["particles"][:, :3]).max() < 1.0e-12
+        assert np.array_equal(serial["particles"][:, 3], results[ranks]["particles"][:, 3])
 
 
 def _refuses_a_tall_top():
@@ -494,6 +554,10 @@ if __name__ == "__main__":
         refused = _refuses_a_tall_top()
         if uw.mpi.rank == 0:
             np.savez(sys.argv[2], refused=refused)
+    elif sys.argv[1] == "sticky_air":
+        result = _sticky_air_case()
+        if uw.mpi.rank == 0:
+            np.savez(sys.argv[2], **result)
     else:
         coords, h = _run_case(sys.argv[1])
         if uw.mpi.rank == 0:

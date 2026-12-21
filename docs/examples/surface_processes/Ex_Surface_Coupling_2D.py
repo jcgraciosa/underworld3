@@ -47,7 +47,7 @@ section, its width out of the plane.
 ## Parameters
 
 - `uw_backend`: `quagmire3`, `fastscape`, `gospl` or `landlab`
-- `uw_quick`: a coarse two-interval run, to check that everything works
+- `uw_quick`: a coarse four-step run, to check that everything works
 
 ```bash
 python Ex_Surface_Coupling_2D.py -uw_backend fastscape
@@ -77,7 +77,7 @@ else:
 L = 2.0                    # length of the section
 crust_top = 0.5
 air_top = 0.75
-every = 2                  # Stokes steps per coupling interval
+every = 1                  # Stokes steps per coupling interval
 K = 0.05                   # erodibility
 kappa = 2.0e-4             # hillslope diffusivity
 eta_air = 1.0e-2
