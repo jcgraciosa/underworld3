@@ -9,7 +9,10 @@ intervals, writes ``<name>.lem.<index>.h5`` and ``.xdmf``:
   :math:`(0, 0, U)`, and the change by the surface processes is the change in
   :math:`h` less the uplift, over the last interval and since the start;
 * the backend's own records are there (its discharge, at least);
-* the XDMF file points at datasets of the h5 file with their shapes.
+* the XDMF file points at datasets of the h5 file with their shapes;
+* :class:`LEMOutput` reads the files back: the surface nodes in the LEM's own
+  frame, :math:`(x, y)` in a box and on the sphere of radius :math:`R`, with
+  the elevation, the base-level nodes, the nodal areas and every field.
 
 With reference quantities the surface is in the units of the mesh's own output,
 so the two overlay in ParaView. This file is also the worker of that check:
@@ -27,11 +30,11 @@ from pathlib import Path
 import h5py
 import numpy as np
 import pytest
-from _surface_reference import gathered_surface
+from _surface_reference import cap, gathered_surface, root_sphere
 
 import underworld3 as uw
-from underworld3.coupling.lem import (FluvialProcess, HillslopeDiffusion, LEM, LEMBox, LEMCoupler, RootLEM,
-                                      available_backends)
+from underworld3.coupling.lem import (FluvialProcess, HillslopeDiffusion, LEM, LEMBox, LEMCoupler, LEMOutput,
+                                      RootLEM, available_backends)
 from underworld3.coupling.lem.engines import LEMEngine, box_triangulation
 
 pytestmark = [pytest.mark.level_2, pytest.mark.tier_c]
@@ -49,7 +52,8 @@ BACKEND_FIELDS = {"quagmire3": {"discharge", "erosion_rate", "deposition_rate"},
                   "fastscape": {"discharge"},
                   "gospl": {"discharge", "erosion_deposition_rate"},
                   "landlab": {"discharge", "drainage_area"}}
-COUPLER_FIELDS = {"elevation", "velocity", "uplift_rate", "erosion_deposition", "cumulative_erosion_deposition"}
+COUPLER_FIELDS = {"elevation", "velocity", "uplift_rate", "erosion_deposition", "cumulative_erosion_deposition",
+                  "base_level", "node_area"}
 
 EXTENT = (0.0, 2.0, 0.0, 1.0)
 UPLIFT = 0.01
@@ -131,6 +135,8 @@ def test_the_written_surface_is_the_surface_and_what_the_intervals_did(case):
         coupler.write_timestep("run", 3, outputPath=directory)
         path = os.path.join(directory, "run.lem.00003.h5")
         content = _read(path)
+        run = LEMOutput("run", outputPath=directory)
+        step = run.read(3)
         if uw.mpi.rank == 0:
             _check_xdmf(path.replace(".h5", ".xdmf"), content)
     finally:
@@ -163,6 +169,47 @@ def test_the_written_surface_is_the_surface_and_what_the_intervals_did(case):
     discharge = fields["discharge"]
     assert discharge.min() >= 0.0 and 0.0 < discharge.max() <= 1.001 * area.sum()
     assert content["time"] == pytest.approx(4 * DT) and content["time_units"] == "model"
+    assert np.array_equal(fields["base_level"], fixed.astype(float))
+    assert np.abs(fields["node_area"] - area).max() < 1.0e-14
+
+    assert run.indices == [3] and step.index == 3
+    assert step.geometry == "box" and step.backend == type(lem).__name__ and step.radius is None
+    assert step.time == content["time"] and step.time_units == "model"
+    assert np.array_equal(step.cells, content["cells"]) and np.array_equal(step.vertices, content["vertices"])
+    assert np.array_equal(step.nodes, content["vertices"][:, :2])
+    assert np.array_equal(step.elevation, content["fields"]["elevation"])
+    assert set(step.fields) == set(content["fields"]) and step.units == content["units"]
+    assert all(np.array_equal(step.fields[name], value) for name, value in content["fields"].items())
+
+
+def test_the_output_is_read_back_on_the_sphere():
+    directory = _shared_directory()
+    try:
+        mesh = uw.meshing.SphericalShell(radiusOuter=1.2, radiusInner=0.7, cellSize=0.3)
+        lem = root_sphere(400)
+        coupler = LEMCoupler(mesh, lambda points: np.zeros((np.asarray(points).shape[0], 3)), lem)
+        coupler.write_timestep("shell", 0, outputPath=directory)
+        coords, h, area, fixed, _ = gathered_surface(lem)
+        step = LEMOutput("shell", outputPath=directory).read(0)
+    finally:
+        uw.mpi.comm.barrier()
+        if uw.mpi.rank == 0:
+            shutil.rmtree(directory, ignore_errors=True)
+
+    assert step.geometry == "sphere" and step.radius == 1.0
+    order = np.lexsort(np.round(step.nodes, 9).T[::-1])
+    expected = np.lexsort(np.round(coords, 9).T[::-1])
+    assert np.abs(step.nodes[order] - coords[expected]).max() < 1.0e-14
+    assert np.abs(step.elevation[order] - h[expected]).max() < 1.0e-15
+    assert np.abs(step.elevation - cap(step.nodes)).max() < 1.0e-15
+    assert np.abs(step.vertices - step.nodes * (1.0 + step.elevation)[:, None]).max() < 1.0e-15
+    assert np.abs(step.fields["node_area"].sum() - area.sum()) < 1.0e-12
+    assert not step.fields["base_level"].any()
+
+
+def test_a_missing_run_is_reported(tmp_path):
+    with pytest.raises(FileNotFoundError, match="no LEM output 'nothing'"):
+        LEMOutput("nothing", outputPath=str(tmp_path))
 
 
 class _Flat(LEMEngine):

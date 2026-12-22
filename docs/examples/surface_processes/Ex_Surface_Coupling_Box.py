@@ -43,6 +43,7 @@ surface, which can be finer than the Stokes mesh.
 1. the Stokes velocity is sampled at the surface nodes and averaged over the interval;
 2. the surface is advected horizontally and lifted by the vertical velocity;
 3. the surface-process code erodes it, which changes it by $\Delta h_{SP}$;
+   steps 2 and 3 alternate `lem_steps` times, each over a part of the interval;
 4. the Stokes model receives the new surface.
 
 ## Key Concepts
@@ -101,14 +102,15 @@ if params.uw_feedback not in ("sticky_air", "ale"):
 sticky_air = params.uw_feedback == "sticky_air"
 
 if params.uw_quick:
-    elements, sp_resolution, n_steps = (8, 4, 4), 0.1, 2
+    cell_size, sp_resolution, n_steps = 0.25, 0.1, 2
 else:
-    elements, sp_resolution, n_steps = (16, 8, 8), 0.03, 10
+    cell_size, sp_resolution, n_steps = 0.125, 0.03, 10
 
 L, W = 2.0, 1.0            # box length (x) and width (y)
 crust_top = 0.5            # top of the rock
 air_top = 0.75             # top of the sticky air
 every = 1                  # Stokes steps per coupling interval
+lem_steps = 5              # LEM steps per interval: uplift and erosion alternate
 
 K = 0.05                   # erodibility
 kappa = 2.0e-4             # hillslope diffusivity
@@ -150,23 +152,17 @@ r"""
 
 With sticky air the box holds the crust and a layer of weak, light air above
 it, and the materials are carried by a swarm. With ALE the box holds only the
-crust, on a tetrahedral mesh, and its top is the surface.
+crust, and its top is the surface. Both use a tetrahedral mesh.
 
 The buoyant body is a fixed function of position, so it keeps pushing the
 dome up while the surface erodes.
 """
 
 # %%
-# No refinement hierarchy: geometric multigrid on a 4 x 2 x 2 coarse level stalled on the
-# sticky-air viscosity jump (50 min for one solve instead of 8 s)
-if sticky_air:
-    mesh = uw.meshing.StructuredQuadBox(elementRes=elements, minCoords=(0.0, 0.0, 0.0),
-                                        maxCoords=(L, W, air_top))
-else:
-    # TODO(BUG): a second deform of a hexahedral mesh can hang on 2+ ranks: each rank decides alone
-    # whether its warped cells need DMLocatePoints, which is collective. Issue not filed yet.
-    mesh = uw.meshing.UnstructuredSimplexBox(minCoords=(0.0, 0.0, 0.0), maxCoords=(L, W, crust_top),
-                                             cellSize=W / elements[1])
+# No refinement hierarchy: geometric multigrid on a 4 x 2 x 2 hexahedral coarse level stalled on
+# the sticky-air viscosity jump (50 min for one solve instead of 8 s)
+top = air_top if sticky_air else crust_top
+mesh = uw.meshing.UnstructuredSimplexBox(minCoords=(0.0, 0.0, 0.0), maxCoords=(L, W, top), cellSize=cell_size)
 v = uw.discretisation.MeshVariable("V", mesh, mesh.dim, degree=2)
 p = uw.discretisation.MeshVariable("P", mesh, 1, degree=1)
 
@@ -224,7 +220,7 @@ if sticky_air:
 else:
     feedback = ALE()
 
-coupler = LEMCoupler(mesh, v, lem, feedback=feedback, every=every, zero_net_flux=True)
+coupler = LEMCoupler(mesh, v, lem, feedback=feedback, every=every, lem_steps=lem_steps, zero_net_flux=True)
 
 uw.pprint(f"backend {params.uw_backend} ({lem.placement}), feedback {params.uw_feedback}, "
           f"{n_steps} steps")

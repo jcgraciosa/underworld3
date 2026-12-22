@@ -85,10 +85,23 @@ underworld2 coupled Badlands. Every backend and every feedback works this way.
 given to `mesh.write_timestep`, writes `name.lem.<index>.h5` and `.xdmf`:
 the surface draped at its elevation, with the elevation, the mean velocity and
 uplift rate of the last interval, the change the surface processes made over
-that interval and since the start, and what the backend records (its
-discharge, and erosion and deposition rates where it has them). Open it in
-ParaView beside the mesh's own files; with reference quantities it is in the
-same units.
+that interval and since the start, the base-level nodes and nodal areas, and
+what the backend records (its discharge, and erosion and deposition rates where
+it has them). Open it in ParaView beside the mesh's own files; with reference
+quantities it is in the same units.
+
+The format is the same for every backend. `LEMOutput(name, outputPath)` reads
+it back in Python, and quagmire3's `analysis.LEMRun` puts it on a Quagmire for
+river profiles, χ and k_sn maps, basins and sediment budgets:
+
+```python
+from underworld3.coupling.lem import LEMOutput
+step = LEMOutput("dome", "output").read(10)    # step.nodes, step.elevation, step.fields, step.time
+
+from quagmire3 import analysis
+run = analysis.LEMRun("dome", outputPath="output")
+network = analysis.RiverNetwork(run.load(10), area_threshold=1.0e-2)
+```
 
 `model.save_state(file=...)` saves the coupler and its LEM with the
 rest of the model, and `model.load_state(...)` in a new run, after building the

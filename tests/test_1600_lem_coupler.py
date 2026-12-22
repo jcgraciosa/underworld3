@@ -32,11 +32,11 @@ import sys
 import numpy as np
 import pytest
 import sympy
+from _surface_reference import cap, root_sphere
 
 import underworld3 as uw
 from underworld3.coupling.lem import ALE, FreeSurface, LEM, LEMBox, LEMCoupler, LevelSet, RootLEM, StickyAir
 from underworld3.coupling.lem.engines import LEMEngine, box_triangulation
-from underworld3.coupling.lem.engines.geometry import fibonacci_sphere
 from underworld3.utilities.unit_aware_array import UnitAwareArray
 
 pytestmark = pytest.mark.level_2
@@ -146,40 +146,6 @@ def sticky_air_box(res=(8, 4, 6), top=0.75, fill_param=2):
 def uniform(v):
     v = np.asarray(v, dtype=float)
     return lambda points: np.tile(v, (np.asarray(points).shape[0], 1))
-
-
-def cap(points):
-    """A bump of height 0.05 on the unit sphere, centred on +x."""
-    e = np.asarray(points) / np.linalg.norm(points, axis=1)[:, None]
-    return 0.05 * np.exp(-((e[:, 0] - 1.0) ** 2 + e[:, 1] ** 2 + e[:, 2] ** 2) / 0.3**2)
-
-
-class _SphereEngine(LEMEngine):
-    """No processes, on the convex hull of a Fibonacci lattice of the unit sphere."""
-
-    def __init__(self, n):
-        points, cells = fibonacci_sphere(n)
-        super().__init__(points, cells, np.zeros(n, dtype=bool), cap(points))
-
-    def run(self, dt):
-        return {"eroded": 0.0, "deposited": 0.0}
-
-
-class _RootSphere(RootLEM):
-    geometry = "sphere"
-    radius = 1.0
-
-    # RootLEM's empty layout off rank 0 is planar (n, 2); a sphere's is Cartesian (n, 3)
-    def node_coordinates(self):
-        return self.engine.points if self.engine else np.zeros((0, 3))
-
-    def triangulation(self):
-        return (self.engine.points, self.engine.cells) if self.engine else \
-            (np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64))
-
-
-def root_sphere(n=2000):
-    return _RootSphere(lambda: _SphereEngine(n), fixed_boundary=False)
 
 
 @pytest.mark.tier_c

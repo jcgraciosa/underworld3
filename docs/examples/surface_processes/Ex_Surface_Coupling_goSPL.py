@@ -34,7 +34,7 @@ the coupling patches: branch `uw3-coupling` of github.com/jcgraciosa/gospl,
 built as its `UW3_COUPLING.md` says.
 
 Figures go to `output_gospl/` (and inline in a notebook); open
-`output_gospl/dome.mesh.*.xdmf` and `output_gospl/dome.surface.*.xdmf` together
+`output_gospl/dome.mesh.*.xdmf` and `output_gospl/dome.lem.*.xdmf` together
 in ParaView.
 
 ## Parameters
@@ -72,7 +72,7 @@ for name, (ok, reason) in available_backends().items():
 # %%
 params = uw.Params(uw_steps=16, uw_restart="")
 
-elements = (8, 4, 4)        # Stokes mesh: finer stalls the solver without a multigrid hierarchy
+cell_size = 0.25            # Stokes mesh: tetrahedra about this size
 sp_resolution = 0.04        # node spacing of the surface-process mesh
 every = 1                   # Stokes steps per coupling interval
 L, W = 2.0, 1.0             # box length and width
@@ -148,8 +148,7 @@ surface erodes.
 """
 
 # %%
-mesh = uw.meshing.StructuredQuadBox(elementRes=elements, minCoords=(0.0, 0.0, 0.0),
-                                    maxCoords=(L, W, air_top))
+mesh = uw.meshing.UnstructuredSimplexBox(minCoords=(0.0, 0.0, 0.0), maxCoords=(L, W, air_top), cellSize=cell_size)
 v = uw.discretisation.MeshVariable("V", mesh, mesh.dim, degree=2)
 p = uw.discretisation.MeshVariable("P", mesh, 1, degree=1)
 

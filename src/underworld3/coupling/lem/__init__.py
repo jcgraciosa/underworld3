@@ -7,7 +7,9 @@ r"""Landscape evolution models (LEMs) coupled to an underworld3 tectonic model.
 * :class:`LEM` is the protocol every backend presents, and :class:`MeshLEM`
   its base for a code that runs on an underworld3 surface mesh;
 * :class:`LEMCoupler` couples it to a tectonic mesh, with the feedback
-  strategies :class:`StickyAir`, :class:`LevelSet` and :class:`ALE`.
+  strategies :class:`StickyAir`, :class:`LevelSet` and :class:`ALE`, and
+  writes the LEM beside the tectonic model's output, which
+  :class:`LEMOutput` reads back for any backend.
 
 Names are imported on first use, so ``import underworld3`` loads none of this.
 """
@@ -34,6 +36,7 @@ _EXPORTS = {
     "LevelSet": "coupler",
     "ALE": "coupler",
     "FreeSurface": "coupler",
+    "LEMOutput": "output",
 }
 
 __all__ = sorted(_EXPORTS)

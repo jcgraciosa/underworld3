@@ -16,8 +16,11 @@ The fields are the ``elevation``; from the coupler, the mean tectonic
 component), the change the surface processes made over that interval
 (``erosion_deposition``) and since the start of the run
 (``cumulative_erosion_deposition``), both at the surface nodes, which do not
-move; and what the backend records (:meth:`~.protocol.LEM.output_fields`),
-e.g. its ``discharge``.
+move; the ``base_level`` nodes (1 where the LEM holds the elevation) and the
+``node_area``; and what the backend records
+(:meth:`~.protocol.LEM.output_fields`), e.g. its ``discharge``. The file's
+attributes give the ``time``, the ``backend``, the ``geometry`` (with the
+``radius`` of a sphere) and ``tectonic_dim``, the dimension of the tectonic model.
 
 Under a 2-D tectonic model :math:`(x, z)` the strip is written in the model's
 plane, as :math:`(x, h, y)`: a ribbon along the surface of the 2-D mesh.
@@ -25,9 +28,15 @@ plane, as :math:`(x, h, y)`: a ribbon along the surface of the 2-D mesh.
 With reference quantities, lengths are written in the units of the tectonic
 mesh, as its own output is, and the other dimensional fields in SI units.
 The surface is gathered on rank 0, which writes both files.
+
+:class:`LEMOutput` reads the files of a run back, from any backend, for
+analysis: the nodes in the LEM's own frame, the cells and every field.
 """
 
+import glob
 import os
+import re
+from dataclasses import dataclass
 
 import h5py
 import numpy as np
@@ -41,6 +50,7 @@ from .transfer import _raise_on_every_rank, unit_vectors
 # the dimensions of the fields written; a backend field not named here is written in model units
 _LENGTH = {"[length]": 1}
 _RATE = {"[length]": 1, "[time]": -1}
+_PURE = {}
 _DIMENSIONS = {
     "elevation": _LENGTH,
     "erosion_deposition": _LENGTH,
@@ -52,11 +62,15 @@ _DIMENSIONS = {
     "erosion_deposition_rate": _RATE,
     "discharge": {"[length]": 3, "[time]": -1},
     "drainage_area": {"[length]": 2},
+    "node_area": {"[length]": 2},
+    "base_level": _PURE,
 }
 
 
 def _physical(values, dimensions, mesh_units):
     """``values`` (model units) as written, and their units: the mesh's for lengths, SI otherwise."""
+    if dimensions == _PURE:
+        return values, "1"
     if not _physical_visualisation_enabled(mesh_units):
         return values, "model"
     if dimensions == _LENGTH:
@@ -118,7 +132,9 @@ def _coupler_fields(coupler):
             "velocity": velocity,
             "uplift_rate": lem.split_velocity(velocity)[1],
             "erosion_deposition": zero if coupler._interval_change is None else coupler._interval_change,
-            "cumulative_erosion_deposition": zero if coupler._total_change is None else coupler._total_change}
+            "cumulative_erosion_deposition": zero if coupler._total_change is None else coupler._total_change,
+            "base_level": np.asarray(lem.fixed_nodes(), dtype=float),
+            "node_area": np.asarray(lem.node_area(), dtype=float)}
 
 
 def write_lem(coupler, filename, index, outputPath=""):
@@ -161,18 +177,19 @@ def _write(coupler, filename, index, outputPath, nodes, cells, values):
     mesh_units = coupler.mesh.units
     vertices, length_units = _physical(vertices, _LENGTH, mesh_units)
     time, time_units = _physical(np.array([coupler.time]), {"[time]": 1}, mesh_units)
+    attributes = {"time": float(time[0]), "time_units": time_units, "backend": type(lem).__name__,
+                  "geometry": coupler.geometry, "tectonic_dim": coupler.mesh.cdim}
+    if coupler.geometry == "sphere":
+        attributes["radius"] = float(_physical(np.array([lem.radius]), _LENGTH, mesh_units)[0][0])
     base = os.path.join(outputPath, f"{filename}.lem.{index:05d}")
-    _write_h5(f"{base}.h5", vertices, length_units, cells, values, mesh_units, float(time[0]), time_units,
-              type(lem).__name__)
+    _write_h5(f"{base}.h5", vertices, length_units, cells, values, mesh_units, attributes)
     _write_xdmf(f"{base}.xdmf", os.path.basename(f"{base}.h5"), vertices.shape[0], cells.shape[0],
-                {name: value.shape[1] for name, value in values.items()}, float(time[0]), time_units)
+                {name: value.shape[1] for name, value in values.items()}, attributes["time"], time_units)
 
 
-def _write_h5(path, vertices, length_units, cells, values, mesh_units, time, time_units, backend):
+def _write_h5(path, vertices, length_units, cells, values, mesh_units, attributes):
     with h5py.File(path, "w") as handle:
-        handle.attrs["time"] = time
-        handle.attrs["time_units"] = time_units
-        handle.attrs["backend"] = backend
+        handle.attrs.update(attributes)
         handle.create_dataset("geometry/vertices", data=vertices).attrs["units"] = length_units
         handle.create_dataset("topology/cells", data=cells)
         for name, value in values.items():
@@ -209,3 +226,89 @@ def _write_xdmf(path, h5_name, n_nodes, n_cells, components, time, time_units):
             '    </Grid>\n'
             '  </Domain>\n'
             '</Xdmf>\n')
+
+
+@dataclass(frozen=True)
+class LEMStep:
+    """One written step of an LEM, in the units it was written in (see :class:`LEMOutput`)."""
+
+    index: int
+    time: float
+    time_units: str
+    backend: str
+    geometry: str
+    radius: float
+    nodes: np.ndarray
+    cells: np.ndarray
+    vertices: np.ndarray
+    fields: dict
+    units: dict
+
+    @property
+    def elevation(self):
+        return self.fields["elevation"]
+
+
+class LEMOutput:
+    r"""The LEM files of a run, ``<filename>.lem.<index>.h5``, read back from any backend.
+
+    Each file is read with h5py on the calling rank alone; no mesh is needed.
+
+    >>> run = LEMOutput("dome", outputPath="output")
+    >>> run.indices
+    [0, 1, 2]
+    >>> step = run.read(run.indices[-1])
+    >>> step.nodes, step.elevation, step.fields["discharge"], step.time
+
+    ``step.nodes`` are the surface nodes in the LEM's own frame: :math:`(x, y)`
+    in a box or a strip, and points on the sphere of radius ``step.radius``.
+    ``step.vertices`` are the nodes draped at their elevation, as ParaView shows
+    them, and ``step.cells`` their triangles.
+    """
+
+    def __init__(self, filename, outputPath=""):
+        self.filename = filename
+        self.outputPath = outputPath
+        name = re.compile(re.escape(filename) + r"\.lem\.(\d+)\.h5")
+        paths = glob.glob(os.path.join(glob.escape(outputPath), f"{glob.escape(filename)}.lem.*.h5"))
+        matches = [name.fullmatch(os.path.basename(path)) for path in paths]
+        self.indices = sorted(int(match.group(1)) for match in matches if match)
+        if not self.indices:
+            raise FileNotFoundError(f"no LEM output {filename!r} in {outputPath or '.'!r}")
+
+    def __repr__(self):
+        return f"LEMOutput({self.filename!r}, {len(self.indices)} steps {self.indices[0]}..{self.indices[-1]})"
+
+    def __iter__(self):
+        return (self.read(index) for index in self.indices)
+
+    def path(self, index):
+        return os.path.join(self.outputPath, f"{self.filename}.lem.{int(index):05d}.h5")
+
+    def times(self):
+        """``{index: time}`` of the steps, in the units written."""
+        times = {}
+        for index in self.indices:
+            with h5py.File(self.path(index), "r") as handle:
+                times[index] = float(handle.attrs["time"])
+        return times
+
+    def read(self, index):
+        """The :class:`LEMStep` written at ``index``."""
+        with h5py.File(self.path(index), "r") as handle:
+            attributes = dict(handle.attrs)
+            vertices = handle["geometry/vertices"][...]
+            cells = handle["topology/cells"][...]
+            fields = {name: data[...] for name, data in handle["fields"].items()}
+            units = {name: str(data.attrs["units"]) for name, data in handle["fields"].items()}
+        # files written before the geometry was recorded are boxes under a 3-D model
+        geometry = str(attributes.get("geometry", "box"))
+        radius = float(attributes["radius"]) if "radius" in attributes else None
+        if geometry == "sphere":
+            nodes = vertices * (radius / np.linalg.norm(vertices, axis=1))[:, None]
+        elif int(attributes.get("tectonic_dim", 3)) == 2:
+            nodes = vertices[:, [0, 2]]
+        else:
+            nodes = vertices[:, :2]
+        return LEMStep(int(index), float(attributes["time"]), str(attributes["time_units"]),
+                       str(attributes["backend"]), geometry, radius, nodes, cells, vertices, fields, units)

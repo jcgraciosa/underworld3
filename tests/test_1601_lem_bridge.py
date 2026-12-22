@@ -11,7 +11,8 @@
 - A local connection that never authenticates does not block the client.
 - The server listens on a Unix socket in a private directory where the
   platform allows it, and on loopback TCP otherwise; it runs with no stdin and
-  without the variables by which an MPI launcher identifies its ranks.
+  without the variables by which an MPI launcher identifies its ranks. Another
+  Python runs without this one's PYTHONPATH and PYTHONHOME; this Python keeps them.
 - A remote engine keeps its geometry (a sphere stays a sphere).
 - ``FastscapeEngine`` served remotely gives the elevations and budgets of the
   same engine in-process, bit for bit.
@@ -262,6 +263,27 @@ def test_the_server_inherits_no_rank_identity_and_no_stdin(dummy_engine, monkeyp
     assert not set(launcher_variables) & set(report["environment"]), report["environment"]
     assert "SLURM_JOB_ID" in report["environment"]
     assert report["stdin_is_null"] is True
+
+
+@pytest.mark.tier_b
+@pytest.mark.level_1
+def test_another_python_does_not_inherit_this_package_path(dummy_engine, monkeypatch, tmp_path):
+    bridge = _bridge()
+    probe = dummy_engine.replace(":Dummy", ":Probe")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path / "site-packages-of-this-env"))
+    # another environment's interpreter, as a venv's python is: a different path
+    other = tmp_path / "other-env" / "python"
+    other.parent.mkdir()
+    other.symlink_to(sys.executable)
+    reports = {}
+    for name, python in (("other", str(other)), ("this", sys.executable)):
+        client = bridge.EngineClient(probe, _dummy_arguments(), python=python, timeout=60.0)
+        try:
+            reports[name] = client.run(1.0)["environment"]
+        finally:
+            client.close()
+    assert "PYTHONPATH" not in reports["other"]
+    assert "PYTHONPATH" in reports["this"]
 
 
 @pytest.mark.tier_b

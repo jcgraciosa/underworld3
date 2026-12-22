@@ -40,7 +40,7 @@ sides are closed, and the Stokes model receives it averaged across its width.
 Every coupling interval the Stokes fields and the surface are written side by
 side: `mesh.write_timestep(name, index, ...)` and then
 `coupler.write_timestep(name, index, ...)` with the same name and index. Open
-`output_strip/dome2d.mesh.*.xdmf` and `output_strip/dome2d.surface.*.xdmf`
+`output_strip/dome2d.mesh.*.xdmf` and `output_strip/dome2d.lem.*.xdmf`
 together in ParaView: the surface is drawn as a ribbon along the top of the
 section, its width out of the plane.
 

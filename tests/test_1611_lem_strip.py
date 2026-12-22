@@ -24,8 +24,8 @@ import numpy as np
 import pytest
 
 import underworld3 as uw
-from underworld3.coupling.lem import (ALE, HillslopeDiffusion, LEM, LEMCoupler, LEMStrip, LevelSet, RootLEM, StickyAir,
-                                      available_backends)
+from underworld3.coupling.lem import (ALE, HillslopeDiffusion, LEM, LEMCoupler, LEMOutput, LEMStrip, LevelSet, RootLEM,
+                                      StickyAir, available_backends)
 from underworld3.coupling.lem.engines import LEMEngine, box_triangulation
 from underworld3.coupling.lem.engines.geometry import base_level_nodes
 
@@ -199,6 +199,8 @@ def test_the_output_draws_the_strip_in_the_plane_of_the_model():
     coupler = LEMCoupler(_tectonic(), _rising, _strip_engine(width=0.3))
     coupler.step(DT)
     coupler.write_timestep("strip", 0, outputPath=directory)
+    step = LEMOutput("strip", outputPath=directory).read(0)
+    uw.mpi.comm.barrier()
     if uw.mpi.rank == 0:
         with h5py.File(os.path.join(directory, "strip.lem.00000.h5"), "r") as handle:
             vertices = handle["geometry/vertices"][...]
@@ -208,3 +210,5 @@ def test_the_output_draws_the_strip_in_the_plane_of_the_model():
         assert np.array_equal(vertices[:, 1], elevation)
         assert vertices[:, 2].min() == 0.0 and vertices[:, 2].max() == pytest.approx(0.3)
         assert np.allclose(velocity, [0.0, UPLIFT, 0.0], rtol=0.0, atol=1.0e-15)
+        # read back in the strip's own frame, (x, y) with y across it
+        assert np.array_equal(step.nodes, vertices[:, [0, 2]]) and np.array_equal(step.elevation, elevation)

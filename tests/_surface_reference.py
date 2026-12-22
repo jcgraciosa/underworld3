@@ -1,4 +1,4 @@
-r"""Backend-independent references for the surface-process tests (test_1602 to test_1606).
+r"""Backend-independent references and small LEMs for the LEM tests.
 
 Everything here is NumPy on the whole surface, so a test can recompute what a
 backend should have done without using the backend's own flow routing.
@@ -8,6 +8,9 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 import underworld3 as uw
+from underworld3.coupling.lem import RootLEM
+from underworld3.coupling.lem.engines import LEMEngine
+from underworld3.coupling.lem.engines.geometry import fibonacci_sphere
 
 
 def dome(points):
@@ -112,3 +115,36 @@ def stream_power_rates(coords, h, area, fixed, cells, K, m=0.5, n=1.0, G=0.0, ra
                 sediment[receiver[i]] += sediment[i]
     return erosion, deposition
 
+
+def cap(points):
+    """A bump of height 0.05 on the unit sphere, centred on +x."""
+    e = np.asarray(points) / np.linalg.norm(points, axis=1)[:, None]
+    return 0.05 * np.exp(-((e[:, 0] - 1.0) ** 2 + e[:, 1] ** 2 + e[:, 2] ** 2) / 0.3**2)
+
+
+class _SphereEngine(LEMEngine):
+    """No processes, on the convex hull of a Fibonacci lattice of the unit sphere."""
+
+    def __init__(self, n):
+        points, cells = fibonacci_sphere(n)
+        super().__init__(points, cells, np.zeros(n, dtype=bool), cap(points))
+
+    def run(self, dt):
+        return {"eroded": 0.0, "deposited": 0.0}
+
+
+class _RootSphere(RootLEM):
+    geometry = "sphere"
+    radius = 1.0
+
+    # RootLEM's empty layout off rank 0 is planar (n, 2); a sphere's is Cartesian (n, 3)
+    def node_coordinates(self):
+        return self.engine.points if self.engine else np.zeros((0, 3))
+
+    def triangulation(self):
+        return (self.engine.points, self.engine.cells) if self.engine else \
+            (np.zeros((0, 3)), np.zeros((0, 3), dtype=np.int64))
+
+
+def root_sphere(n=2000):
+    return _RootSphere(lambda: _SphereEngine(n), fixed_boundary=False)

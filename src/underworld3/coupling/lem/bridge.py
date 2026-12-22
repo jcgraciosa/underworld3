@@ -32,6 +32,7 @@ import importlib.util
 import json
 import os
 import select
+import shutil
 import socket
 import struct
 import subprocess
@@ -66,6 +67,8 @@ _FRAME_HEADER = struct.Struct("!Q")
 # them and imported mpi4py (goSPL does) would try to join the tectonic model's job.
 _MPI_LAUNCHER_PREFIXES = ("PMI_", "PMIX_", "OMPI_", "HYDRA_", "MPI_LOCAL", "PALS_", "SLURM_STEP_")
 _MPI_LAUNCHER_VARIABLES = ("SLURM_PROCID", "SLURM_LOCALID")
+# where this environment's packages are: another environment would import them over its own
+_PACKAGE_PATH_VARIABLES = ("PYTHONPATH", "PYTHONHOME")
 
 
 class RemoteEngineError(RuntimeError):
@@ -394,6 +397,14 @@ def _connect(address, authkey, timeout):
     return sock
 
 
+def _is_this_python(command):
+    """Whether ``command`` runs this interpreter, by its path: a venv's python is another one."""
+    if len(command) != 1:
+        return False
+    found = shutil.which(command[0])
+    return found is not None and os.path.abspath(found) == os.path.abspath(sys.executable)
+
+
 class EngineClient:
     r"""An LEM engine in another Python process, with the attributes and methods of the engine.
 
@@ -421,8 +432,11 @@ class EngineClient:
         Seconds to wait for the server to listen and authenticate.
     env : dict, optional
         The server's environment. By default this process's, without the
-        variables an MPI launcher sets for its ranks. The server's stdin is
-        the null device.
+        variables an MPI launcher sets for its ranks and, unless ``python`` is
+        this interpreter, without ``PYTHONPATH`` and ``PYTHONHOME``: give them
+        to another environment in its command, e.g.
+        ``["env", "PYTHONPATH=...", "/opt/lem-env/bin/python"]``. The server's
+        stdin is the null device.
 
     Attributes
     ----------
@@ -442,14 +456,16 @@ class EngineClient:
 
     def __init__(self, engine, engine_kwargs=None, python=sys.executable, address=None,
                  timeout=REPLY_TIMEOUT, start_timeout=60.0, env=None):
-        command = [python] if isinstance(python, str) else list(python)
-        command += [os.path.abspath(__file__), "serve", "--engine", engine,
-                    "--authkey-env", AUTHKEY_VARIABLE]
+        interpreter = [python] if isinstance(python, str) else list(python)
+        command = interpreter + [os.path.abspath(__file__), "serve", "--engine", engine,
+                                 "--authkey-env", AUTHKEY_VARIABLE]
         if address is not None:
             command += ["--address", address if isinstance(address, str) else f"{address[0]}:{address[1]}"]
         if env is None:
             env = {key: value for key, value in os.environ.items()
                    if not key.startswith(_MPI_LAUNCHER_PREFIXES) and key not in _MPI_LAUNCHER_VARIABLES}
+            if not _is_this_python(interpreter):
+                env = {key: value for key, value in env.items() if key not in _PACKAGE_PATH_VARIABLES}
         authkey = os.urandom(32)
         env = dict(env, **{AUTHKEY_VARIABLE: authkey.hex()})
 

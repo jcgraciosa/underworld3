@@ -80,6 +80,7 @@ class RootLEM(LEM):
             started with ``python`` (:class:`~.bridge.EngineClient`).
         python : str or list of str, optional
             The Python executable (or command) of the remote engine; by default this one.
+            Another Python starts without this one's ``PYTHONPATH`` and ``PYTHONHOME``.
         fixed_boundary : bool
             As for :class:`RootLEM`.
         timeout : float, optional
